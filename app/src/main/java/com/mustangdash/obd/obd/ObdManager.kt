@@ -35,6 +35,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,6 +151,12 @@ object ObdManager {
 
     private var transport: ObdTransport? = null
     private var elm: Elm327? = null
+    /** Set instead of [elm] when the adapter speaks Innova's protocol (HT500). */
+    private var innova: InnovaDriver? = null
+    /** Serializes stream start/stop with one-shot reads (diagnostics, terminal). */
+    private val innovaOps = Mutex()
+    /** Set after a one-shot read stopped the stream, so the stream loop restarts it. */
+    @Volatile private var innovaRestart = false
     private var sessionJob: Job? = null
     private var isCan = false
     private var useResponseCountSuffix = true
@@ -472,6 +481,18 @@ object ObdManager {
             }
             var attempt = 0
             while (isActive && !userDisconnected) {
+                // The Dynavin turns its own Bluetooth off and on when a phone connects or disconnects
+                // (seen in the 2026-11-29 logs, once for over a minute). Don't burn retries while it's
+                // off; reconnect as soon as it's back.
+                if (!a.isEnabled) {
+                    log("Bluetooth is off (the head unit restarts it around phone connects); waiting for it")
+                    _state.value = ConnState.Connecting("Waiting for Bluetooth to come back on…")
+                    while (isActive && !userDisconnected && !a.isEnabled) delay(300)
+                    if (userDisconnected) break
+                    log("Bluetooth is back on; reconnecting")
+                    delay(1_500)   // let the stack finish starting before paging the adapter
+                    attempt = 0
+                }
                 var linked = false
                 for (ble in order) {
                     _state.value = ConnState.Connecting(if (ble) "Connecting (BLE)…" else "Connecting (Classic)…")
@@ -506,9 +527,12 @@ object ObdManager {
                     break
                 }
                 if (userDisconnected) break
-                attempt++
+                // A session that ran and then dropped starts the back-off over: retry quickly.
+                if (linked) attempt = 0 else attempt++
                 if (!linked) _state.value = ConnState.Failed("Could not reach adapter (attempt $attempt). Retrying…")
-                delay(if (attempt < 5) 3_000 else 10_000)
+                val wait = if (attempt < 5) 3_000L else 10_000L
+                val until = SystemClock.elapsedRealtime() + wait
+                while (SystemClock.elapsedRealtime() < until && a.isEnabled) delay(200)  // stop waiting if BT drops
             }
         }
     }
@@ -519,6 +543,7 @@ object ObdManager {
         transport?.close()
         transport = null
         elm = null
+        innova = null
         _state.value = ConnState.Idle
     }
 
@@ -533,15 +558,25 @@ object ObdManager {
      */
     private suspend fun runSession(t: ObdTransport): Boolean {
         var dropped = false
-        val e = Elm327(t, ::log, ::trace)
+        var elmRef: Elm327? = null
+        val inn = InnovaDriver(t, ::log, ::trace)
         t.onDisconnected = { reason ->
             dropped = true
             log("Link lost: $reason")
-            e.onLinkLost(reason)
+            inn.onLinkLost(reason)
+            elmRef?.onLinkLost(reason)
         }
-        elm = e
         _state.value = ConnState.Connecting("Talking to adapter…")
 
+        // Innova HT500: its ELM327 side is fake, the real data comes over Innova's own protocol.
+        inn.attach()
+        tryInnova(inn, t.kind)?.let { fw -> return runInnovaSession(inn, fw, t.kind) { dropped } }
+        if (dropped) return true
+        flushElmLine(t)
+
+        val e = Elm327(t, ::log, ::trace)
+        elmRef = e
+        elm = e
         val id = identifyAdapter(e)
         if (id == null) {
             val hex = e.lastRawHex.trim()
@@ -582,6 +617,11 @@ object ObdManager {
                         "(${volts}V). It is not a real ELM327: its OBD side only speaks Innova's private protocol. " +
                         "Retrying every 30s; see the Probe tab.")
                 }
+                // Maybe the Innova side wakes up after an ATZ: try it again before waiting.
+                inn.attach()
+                tryInnova(inn, t.kind)?.let { fw -> elm = null; return runInnovaSession(inn, fw, t.kind) { dropped } }
+                flushElmLine(t)
+                e.attach()
                 delay(30_000)
             } else {
                 _state.value = ConnState.WaitingForCar(id)
@@ -679,6 +719,233 @@ object ObdManager {
             }
         }
         return null
+    }
+
+    // ---------------------------------------------------------------- Innova protocol (HT500)
+
+    /** Returns the adapter's firmware versions if it answers Innova's version command. */
+    private suspend fun tryInnova(d: InnovaDriver, kind: String): List<String>? {
+        repeat(2) {
+            d.probe()?.let { fw ->
+                log("Adapter speaks Innova's protocol over $kind (firmware ${fw.joinToString(" / ")})")
+                return fw
+            }
+        }
+        log("No answer to Innova's version command over $kind; trying ELM327")
+        return null
+    }
+
+    /**
+     * An ELM327 buffers everything up to a CR, so the binary Innova probe would be glued onto the
+     * next AT command. A lone CR ends that line (the ELM answers '?') before the ELM driver starts.
+     */
+    private suspend fun flushElmLine(t: ObdTransport) {
+        try { t.write("\r".toByteArray(Charsets.US_ASCII)) } catch (ex: Throwable) {
+            if (ex is CancellationException) throw ex
+        }
+        delay(400)
+    }
+
+    private data class StreamMode(val intervalMs: Int, val repeatFast: Boolean) {
+        override fun toString() = "$intervalMs ms" + if (repeatFast) " with repeated RPM/speed" else ""
+    }
+
+    /** RepairSolutions2 used 100 ms and no repeats; the faster ones are untested guesses with fallback. */
+    private val STREAM_MODES = listOf(StreamMode(50, true), StreamMode(50, false), StreamMode(100, false))
+
+    private val defaultInnovaPids = listOf(0x0C, 0x0D, 0x11, 0x04, 0x10, 0x05, 0x0F, 0x2F, 0x46, 0x33)
+
+    private suspend fun runInnovaSession(d: InnovaDriver, fw: List<String>, kind: String, isDropped: () -> Boolean): Boolean {
+        elm = null
+        innova = d
+        val id = "HT500 (Innova ${fw.firstOrNull() ?: "?"})"
+        try {
+            // After a reconnect the adapter may still be streaming for the previous link.
+            d.stopStream()
+            d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it); log("Battery %.2f V".format(Locale.US, it)) }
+            d.readVin()?.let { _vin.value = it; log("VIN $it") }
+
+            if (!innovaLinkToCar(d, id, isDropped)) return true
+
+            val nums = d.supportedPids()
+            if (nums == null) log("Adapter sent no supported-PID list; using a default set")
+            else log("Car supports mode 01 PIDs: " + nums.sorted().joinToString(" ") { "%02X".format(it) })
+            val have = (nums ?: defaultInnovaPids).toSet()
+            _supported.value = Pids.standard.filter { it.mode == 0x01 && it.pidBytes == 1 && it.pidNumber in have }
+            _state.value = ConnState.Live(id, "Innova protocol over $kind")
+            return innovaStreamLoop(d, id, isDropped)
+        } finally {
+            innova = null
+        }
+    }
+
+    /** Link-up steps; repeats every 5 s until the car answers (ignition on) or the link drops. */
+    private suspend fun innovaLinkToCar(d: InnovaDriver, id: String, isDropped: () -> Boolean): Boolean {
+        var tries = 0
+        while (!isDropped()) {
+            _state.value = ConnState.Connecting("Adapter ready, connecting to the car…")
+            if (d.linkToCar()) { log("Adapter reached the car"); return true }
+            if (tries++ == 0) log("Adapter couldn't reach the car yet (ignition off?). Retrying every 5 s.")
+            d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it) }
+            _state.value = ConnState.WaitingForCar(id)
+            delay(5_000)
+        }
+        return false
+    }
+
+    private suspend fun innovaStreamLoop(d: InnovaDriver, id: String, isDropped: () -> Boolean): Boolean {
+        val pids = _supported.value
+        val byNum = pids.associateBy { it.pidNumber }
+        val fast = pids.filter { it.fast }.map { it.pidNumber }
+        val slow = pids.filterNot { it.fast }.map { it.pidNumber }
+        val lastFrame = AtomicLong(SystemClock.elapsedRealtime())
+        val totalFrames = AtomicLong(0)
+        var frames = 0
+        d.onLive = { pid, data ->
+            lastFrame.set(SystemClock.elapsedRealtime())
+            totalFrames.incrementAndGet()
+            frames++
+            byNum[pid]?.let { p -> p.decode(data)?.let { v -> putValue(p.key, v) } }
+        }
+        log("Live streaming started: ${fast.size} fast PIDs + rotating ${slow.size} slow ones")
+        var slowIdx = 0
+        var cycle = 0
+        var startFailures = 0
+        var rateT0 = SystemClock.elapsedRealtime()
+        var lastTripT = rateT0
+        var launchStart: Long? = null
+        // Fastest first; drop to the next one if the adapter rejects a list or sends nothing.
+        var modeIdx = 0
+        try {
+            while (!isDropped()) {
+                val mode = STREAM_MODES[modeIdx]
+                val extra = List(minOf(3, slow.size)) { slow[(slowIdx + it) % slow.size] }
+                val list = (if (mode.repeatFast) InnovaProtocol.interleaveFast(fast, extra) else fast + extra)
+                    .ifEmpty { defaultInnovaPids.take(5) }
+                val started = innovaOps.withLock { d.startStream(list, mode.intervalMs) }
+                if (started == null && modeIdx < STREAM_MODES.lastIndex) {
+                    modeIdx++
+                    log("Stream mode rejected; falling back to ${STREAM_MODES[modeIdx]}")
+                    continue
+                }
+                slowIdx += 3
+                if (started != true) {
+                    if (++startFailures >= 3) {
+                        log("Adapter won't start streaming; re-linking to the car")
+                        if (!innovaLinkToCar(d, id, isDropped)) return true
+                        _state.value = ConnState.Live(id, (state.value as? ConnState.Live)?.protocol ?: "Innova protocol")
+                        startFailures = 0
+                    }
+                    delay(1_000)
+                    continue
+                }
+                startFailures = 0
+                innovaRestart = false
+                val windowStart = SystemClock.elapsedRealtime()
+                lastFrame.set(windowStart)
+                val framesAtStart = totalFrames.get()
+                // Long windows: each list swap costs ~1 s with no data.
+                val windowEnd = windowStart + if (slow.isEmpty()) Long.MAX_VALUE / 2 else 15_000
+                var carGone = false
+                var downgraded = false
+                while (!isDropped() && !innovaRestart && SystemClock.elapsedRealtime() < windowEnd) {
+                    delay(250)
+                    val now = SystemClock.elapsedRealtime()
+                    val dt = (now - lastTripT) / 1000.0
+                    lastTripT = now
+                    launchStart = updateDerived(dt, now, launchStart)
+                    if (now - rateT0 >= 2_000) {
+                        _pollRate.value = frames * 1000.0 / (now - rateT0)
+                        frames = 0; rateT0 = now
+                    }
+                    // A faster mode that the adapter accepts but never streams: step down instead of
+                    // treating it as the car going away.
+                    if (totalFrames.get() == framesAtStart && now - windowStart > 4_000 && modeIdx < STREAM_MODES.lastIndex) {
+                        modeIdx++
+                        log("No data in ${STREAM_MODES[modeIdx - 1]}; falling back to ${STREAM_MODES[modeIdx]}")
+                        downgraded = true
+                        break
+                    }
+                    if (now - lastFrame.get() > 8_000) { carGone = true; break }
+                }
+                if (isDropped()) break
+                val secs = (SystemClock.elapsedRealtime() - windowStart) / 1000.0
+                val got = totalFrames.get() - framesAtStart
+                val msg = "Stream window: %d values in %.1f s (%.1f/s), %s, list %s".format(
+                    Locale.US, got, secs, got / secs, mode, list.joinToString(" ") { "%02X".format(it) })
+                if (cycle < 3 || downgraded) log(msg) else trace(msg)
+                innovaOps.withLock {
+                    d.stopStream()
+                    if (cycle % 6 == 0) d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it) }
+                }
+                cycle++
+                if (carGone) {
+                    log("No live data for 8 s (ignition off?)")
+                    _pollRate.value = 0.0
+                    if (!innovaLinkToCar(d, id, isDropped)) return true
+                    _state.value = ConnState.Live(id, (state.value as? ConnState.Live)?.protocol ?: "Innova protocol")
+                }
+            }
+        } finally {
+            d.onLive = null
+        }
+        return true
+    }
+
+    private fun innovaDiagnostics(d: InnovaDriver) {
+        scope.launch {
+            _diag.update { it.copy(loading = true, message = null) }
+            try {
+                val status = innovaOps.withLock {
+                    d.stopStream()
+                    d.readOnce(0x01)
+                }
+                innovaRestart = true
+                _diag.value = DiagState(
+                    loading = false,
+                    milOn = status?.let { it.isNotEmpty() && it[0] and 0x80 != 0 },
+                    storedCount = status?.takeIf { it.isNotEmpty() }?.let { it[0] and 0x7F },
+                    codes = emptyList(),
+                    monitors = status?.let { parseMonitors(it) } ?: emptyList(),
+                    message = if (status == null) "No answer from the PCM"
+                    else "Check-engine light and monitor status are read live. The list of codes isn't " +
+                        "readable through the HT500 yet (Innova's code command isn't decoded).",
+                    readAt = SimpleDateFormat("h:mm a", Locale.US).format(Date()),
+                )
+            } catch (ex: Throwable) {
+                if (ex is CancellationException && ex !is TimeoutCancellationException) throw ex
+                _diag.update { it.copy(loading = false, message = "Read failed: ${ex.message}") }
+            }
+        }
+    }
+
+    /** Terminal: "inn:41" or "inn:42 04 32 00 01 0C" sends an allow-listed Innova command. */
+    private fun innovaTerminal(d: InnovaDriver, cmd: String) {
+        scope.launch {
+            val hex = cmd.substringAfter(':').replace(" ", "")
+            val bytes = try {
+                hex.chunked(2).map { it.toInt(16) }
+            } catch (_: NumberFormatException) { log("Not hex: $cmd"); return@launch }
+            if (bytes.isEmpty()) { log("Usage: inn:<cmd> [payload], e.g. inn:41"); return@launch }
+            val c = bytes[0]
+            if (c !in InnovaProtocol.ALLOWED) {
+                log("Innova command %02X isn't on the read-only allow list (allowed: %s)".format(
+                    c, InnovaProtocol.ALLOWED.joinToString(" ") { "%02X".format(it) }))
+                return@launch
+            }
+            val payload = ByteArray(bytes.size - 1) { bytes[it + 1].toByte() }
+            try {
+                val f = innovaOps.withLock {
+                    if (c != InnovaProtocol.CMD_STREAM) d.stopStream()
+                    d.tryRequest(c, payload, timeoutMs = 6_000)
+                }
+                innovaRestart = true
+                log("inn:${Elm327.hex(InnovaProtocol.encode(c, payload))}  ->  ${f ?: "no reply"}")
+            } catch (ex: Throwable) {
+                if (ex is CancellationException) throw ex
+                log("Error: ${ex.message}")
+            }
+        }
     }
 
     // ---------------------------------------------------------------- polling
@@ -793,6 +1060,36 @@ object ObdManager {
 
     fun resetTrip() { _trip.value = TripState() }
 
+    /**
+     * Debug builds only (see MainActivity): fills the screens with plausible values so the layout can
+     * be checked without a car. Values from the 2026-11-29 idle capture, RPM/speed wander.
+     */
+    fun startDemo() {
+        disconnect()
+        _supported.value = Pids.standard.filter {
+            it.pidNumber in listOf(0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x46, 0x1F, 0x31, 0x4C)
+        }
+        _state.value = ConnState.Live("Demo", "demo data")
+        _vin.value = "DEMO0000000000000"
+        sessionJob = scope.launch {
+            var t = 0.0
+            while (isActive) {
+                t += 0.1
+                val rpm = 2400 + 1900 * kotlin.math.sin(t / 3)
+                mapOf(
+                    "rpm" to rpm, "speed" to 70 + 45 * kotlin.math.sin(t / 7), "coolant" to 92.0, "iat" to 31.0,
+                    "load" to 42.0, "throttle" to 14.1 + 10 * kotlin.math.sin(t), "maf" to 4.88 + rpm / 400,
+                    "timing" to 18.5, "stft1" to -2.3, "ltft1" to 3.1, "stft2" to 1.6, "ltft2" to -4.7,
+                    "fuellevel" to 88.6, "baro" to 95.0, "ambient" to 9.0, "runtime" to 123.0 + t,
+                    "dist_clr" to 7261.0, "throttle_cmd" to 3.5, Derived.ADAPTER_V to 14.45,
+                ).forEach { (k, v) -> putValue(k, v) }
+                updateDerived(0.1, SystemClock.elapsedRealtime(), null)
+                _pollRate.value = 9.5
+                delay(100)
+            }
+        }
+    }
+
     private fun putValue(key: String, v: Double) {
         _values.update { it + (key to v) }
     }
@@ -800,6 +1097,7 @@ object ObdManager {
     // ---------------------------------------------------------------- diagnostics
 
     fun readDiagnostics() {
+        innova?.let { innovaDiagnostics(it); return }
         val e = elm ?: return
         scope.launch {
             pollPaused = true
@@ -860,6 +1158,11 @@ object ObdManager {
     }
 
     fun clearCodes() {
+        if (innova != null) {
+            // Innova's clear-codes command isn't known, and guessing could do something else to the car.
+            _diag.update { it.copy(message = "Clearing codes isn't supported through the HT500 yet.") }
+            return
+        }
         val e = elm ?: return
         scope.launch {
             pollPaused = true
@@ -894,6 +1197,11 @@ object ObdManager {
 
     /** Sends a user-typed command. "hex:01 02 0A" sends raw bytes without CR. */
     fun terminalSend(cmd: String) {
+        innova?.let { d ->
+            if (cmd.startsWith("inn:", true)) innovaTerminal(d, cmd)
+            else log("Adapter is in Innova mode: send allow-listed commands as inn:<cmd> [payload], e.g. inn:41")
+            return
+        }
         val e = elm ?: run { log("Not connected"); return }
         scope.launch {
             pollPaused = true

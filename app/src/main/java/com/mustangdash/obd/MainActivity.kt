@@ -3,6 +3,7 @@ package com.mustangdash.obd
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -50,7 +51,10 @@ class MainActivity : ComponentActivity() {
                 MainScreen(onRequestPermissions = ::ensurePermissions)
             }
         }
-        ensurePermissions()
+        // Debug builds: `adb shell am start -n com.mustangdash.obd/.MainActivity --ez demo true`
+        // shows sample values (for checking the layout without the car).
+        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (debuggable && intent.getBooleanExtra("demo", false)) ObdManager.startDemo() else ensurePermissions()
     }
 
     private fun granted(p: String) =

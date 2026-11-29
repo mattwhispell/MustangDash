@@ -33,6 +33,11 @@ class Elm327(
     @Volatile var verbose = true
 
     init {
+        attach()
+    }
+
+    /** (Re)installs this driver as the transport's data sink, e.g. after an Innova probe. */
+    fun attach() {
         transport.onData = { bytes -> onBytes(bytes) }
     }
 

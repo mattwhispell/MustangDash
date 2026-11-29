@@ -1,5 +1,6 @@
 """
-Pull the OBD adapter conversation out of an Android Bluetooth HCI snoop log (btsnoop_hci.log).
+Pull the OBD adapter conversation out of an Android Bluetooth HCI snoop log (btsnoop_hci.log)
+or an iPhone PacketLogger capture (sysdiagnose logs/Bluetooth/bluetoothd-hci-latest.pklg).
 
 Use it to learn the private protocol the Innova/Hyper Tough HT500 speaks with the RepairSolutions2
 app: capture on an Android phone while RepairSolutions2 shows live data, then run
@@ -19,7 +20,8 @@ import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-BTSNOOP_EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc) - timedelta(microseconds=0x00E03AB44A676000)
+Y2000 = datetime(2000, 1, 1, tzinfo=timezone.utc)
+BTSNOOP_Y2000_US = 0x00E03AB44A676000   # btsnoop timestamps count microseconds from year 0
 
 
 def hexs(b):
@@ -30,11 +32,43 @@ def asc(b):
     return "".join(chr(x) if 32 <= x < 127 else "." for x in b)
 
 
+PKLG_TYPES = {0x00: (0x01, False), 0x01: (0x04, True), 0x02: (0x02, False), 0x03: (0x02, True)}
+
+
+def pklg_records(f):
+    """Apple PacketLogger (.pklg, from an iPhone sysdiagnose: logs/Bluetooth/bluetoothd-hci-latest.pklg).
+    Record: u32 length, u32 secs, u32 usecs, u8 type, data (no H4 byte). Big-endian; some files are
+    little-endian, detected by which length reading is plausible."""
+    first = f.read(4)
+    f.seek(0)
+    endian = ">" if struct.unpack(">I", first)[0] < 0x10000 else "<"
+    while True:
+        rh = f.read(4)
+        if len(rh) < 4:
+            return
+        ln = struct.unpack(endian + "I", rh)[0]
+        if ln < 9 or ln > 0x100000:
+            print(f"warning: bad record length {ln}; stopping", file=sys.stderr)
+            return
+        body = f.read(ln)
+        if len(body) < ln:
+            return  # truncated capture
+        secs, usecs = struct.unpack(endian + "II", body[:8])
+        kind = PKLG_TYPES.get(body[8])
+        if kind is None:  # notes, SCO, power events, vendor logs
+            continue
+        # PacketLogger stores local wall-clock time as if it were UTC, so do not shift it again.
+        when = datetime.fromtimestamp(secs + usecs / 1e6, tz=timezone.utc).replace(tzinfo=None)
+        yield when, kind[1], kind[0], body[9:]
+
+
 def records(path):
     with open(path, "rb") as f:
         hdr = f.read(16)
         if hdr[:8] != b"btsnoop\0":
-            sys.exit("Not a btsnoop file (missing 'btsnoop' magic). Android bug reports keep it under FS/data/misc/bluetooth/logs/.")
+            f.seek(0)
+            yield from pklg_records(f)
+            return
         _ver, link = struct.unpack(">II", hdr[8:16])
         if link not in (1001, 1002):
             print(f"warning: datalink {link}; expected 1002 (H4)", file=sys.stderr)
@@ -44,7 +78,7 @@ def records(path):
                 return
             _orig, incl, flags, _drops, ts = struct.unpack(">IIIIq", rh)
             data = f.read(incl)
-            when = BTSNOOP_EPOCH + timedelta(microseconds=ts)
+            when = (Y2000 + timedelta(microseconds=ts - BTSNOOP_Y2000_US)).astimezone()
             received = bool(flags & 1)
             if link == 1002:
                 ptype, data = data[0], data[1:]
@@ -75,6 +109,7 @@ def main():
     rfcomm_cids = set()                 # (handle, cid) pairs carrying RFCOMM
     pending_l2cap = {}                  # (handle, ident) -> our source cid for a PSM 3 request
     att_handles = {}                    # (handle, att_handle) -> uuid
+    last_read = {}                      # ACL handle -> ATT handle of the outstanding Read Request
     out_lines = []
     counts = defaultdict(int)
 
@@ -90,7 +125,7 @@ def main():
             if evt == 0x03 and len(p) >= 9 and p[0] == 0:             # Connection Complete (classic)
                 h = struct.unpack("<H", p[1:3])[0]
                 handle_addr[h] = ":".join(f"{x:02X}" for x in p[3:9][::-1])
-            elif evt == 0x3E and len(p) >= 11 and p[0] in (0x01, 0x0A) and p[1] == 0:  # LE (Enhanced) Conn Complete
+            elif evt == 0x3E and len(p) >= 12 and p[0] in (0x01, 0x0A, 0x29) and p[1] == 0:  # LE (Enhanced) Conn Complete (v1/v2)
                 h = struct.unpack("<H", p[2:4])[0]
                 handle_addr[h] = ":".join(f"{x:02X}" for x in p[6:12][::-1])
             continue
@@ -141,6 +176,12 @@ def main():
                     if n in (7, 21):
                         vh = struct.unpack("<H", item[3:5])[0]
                         att_handles[(h, vh)] = uuid_str(item[5:])
+            elif op == 0x0A and len(pl) >= 3:   # Read Request: remember the handle for the response
+                last_read[h] = struct.unpack("<H", pl[1:3])[0]
+            elif op == 0x0B and h in last_read:  # Read Response
+                ah = last_read.pop(h)
+                u = att_handles.get((h, ah))
+                emit(when, direction, f"ATT read-rsp h={ah:#06x}" + (f" {u[:8]}" if u else ""), pl[1:])
             elif op in (0x12, 0x52, 0x1B, 0x1D) and len(pl) >= 3:
                 ah = struct.unpack("<H", pl[1:3])[0]
                 name = {0x12: "ATT write", 0x52: "ATT write-cmd", 0x1B: "ATT notify", 0x1D: "ATT indicate"}[op]

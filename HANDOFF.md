@@ -1,15 +1,44 @@
-# Handoff: status as of 2026-11-29 (evening)
+# Handoff: status as of 2026-11-29 (night)
+
+## Car test 2026-11-29 16:16 (logs on the USB stick, not in the repo)
+- **Innova protocol works over Classic SPP on the Dynavin.** 188 s of streaming, 1209 values (6.4/s), 0 bad
+  checksums, all 34 requested PIDs answered. Idle: RPM 621-958, speed 0.
+- One drop at 6 s: the head unit itself turned Bluetooth off/on (STATE 12→13→10→11→12) right after the iPhone
+  disconnected. The app reconnected in 7 s. The head unit also pages 3 old iPhones + "OBDII" every ~10 s.
+- Measured timing at interval 100 ms: one value every ~95 ms, ~0.3 s pause per round, and each PID-list swap
+  (46 00 / 43 / 42 / 46 01) costs ~1.2 s with no data. RPM refreshed only every 1.25 s.
+- Probe found `com.dnv.dnv_canlog` / `dnv_vehicle` / `dnv_obc` (system uid), `/dev/ttyMT3` (mode 666, touched at
+  16:18 when the CAN logger ran), binder `dynavinos` (android.dynavin.IDynavinOsManager), SELinux **Permissive**,
+  userdebug build, density 320. Their APKs have no classes.dex (pre-optimized): code is in `oat/arm/*.vdex`.
+  Don't read ttyMT3 blind: a second reader would steal bytes from the system's own reader.
+
+## Car test 2026-11-29 16:44-17:11 (second drive)
+- Fast stream mode works: **50 ms with RPM/speed repeated, ~10.2 values/s** (was 6.4), every window, no fallback.
+- iPhone + adapter ran together fine (16:55-17:04). The drops all come from the head unit restarting its own
+  Bluetooth: on every iPhone disconnect, and ~10 s after some iPhone connects (16:52, 17:09). At 16:52 it stayed
+  off ~76 s and turned itself off again after a manual restart. Reconnect now waits for BT and goes at once.
+- Dynavin CAN logger: you type up to 15 CAN IDs on a keypad; its export (canLog.zip) only held the ID list
+  (201 420 230). /sdcard/DVNCAN1 stayed empty.
+- **Head-unit CAN path found (code read from the vdex files):** framework class android.dynavin.IDynavinOsManager
+  (service `dynavinos`, in system_server) owns the MCU serial link. `RPC_RequestMcuInfoChangedListener(IMcuListener,
+  String)` fans every MCU message out as `McuOriginalInfo` (cmdId, cmdType, length, bytes). ProtocolCmd names
+  include E_ProtOS_Can_ObcData, _Angle, _AirInfo, _Warn, _*PdcData, _Key, _ILLValue, ExCanBox_*. Scratch tools
+  used: vdex→dex by scanning for `dex\n0` magic, then fix checksum/SHA1, then `dexdump -d`
+  (instructions are quickened, so names/fields only).
 
 ## Pick up here
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
-   Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin and grant the storage permission when asked.
-2. In the car: drive once with the app connecting (this captures the link-drop logs). Then do the Probe tab steps
-   (Path B) and send back the `MustangDash_<time>.zip` from `/sdcard/MustangDash/export/`.
-3. For Path A, any one of these: an HCI snoop capture from an Android phone; the RepairSolutions2 APK file
-   (pulled from a phone with `adb`, then decompiled on the PC, which needs no car); or, as a last resort,
-   Android-x86 in a VM with a USB Bluetooth dongle passed through, on a laptop in the car. The stock Android
-   Studio emulator can't use real Bluetooth.
-4. Python for `tools/*.py`: `winget install Python.Python.3.12`, then `py -3.12 -m pip install bleak pyserial`.
+   Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.
+2. In the car: Probe tab → "Listen to CAN box" (McuTap) and drive a few minutes; use signals, doors, steering.
+   Stop it, "Package logs", bring back `mcu_<time>.txt`. Then map cmd ids to ProtocolCmd names and decode the
+   payloads; if useful, add a CAN-box data source next to the Innova one.
+   If registration fails, check the service side (system_server services.vdex) for permission/caller checks.
+3. Layout: the theme now lowers the density on wide screens that report less than ~820x470 dp (the Dynavin:
+   1024x600 at 320 dpi → ~512x300 dp). Numbers auto-size to their tiles; the dashboard shows up to 12 tiles.
+   Checked on the emulator at `wm size 1024x600` + `wm density 320` with demo data:
+   `adb shell am start -n com.mustangdash.obd/.MainActivity --ez demo true` (debug builds only).
+4. Python: the desktop has Store Python 3.13 (`python3.13`); laptop: `winget install Python.Python.3.12`,
+   then `py -3.12 -m pip install bleak pyserial`.
 
 ## Goal
 An Android app on the Dynavin 8 head unit that shows every stat it can get from the user's 2013 Mustang V6:
@@ -37,6 +66,10 @@ live gauges, trouble codes, and a trip computer.
   Everything else needs Innova's private protocol (see "Path A").
 
 Raw PC logs: [tools/logs/](tools/logs/). Ad-hoc PC scripts: [tools/experiments/](tools/experiments/).
+
+**2026-11-29: the private protocol is decoded** from an iPhone capture of RepairSolutions2 (BLE). It streams
+standard Mode 01 PIDs (RPM, speed, coolant, load, MAF, throttle, fuel level...) inside simple `AD`/`DA` frames.
+See [docs/innova-protocol.md](docs/innova-protocol.md). Still to check: the same frames over Classic SPP.
 
 ## Link drops on the Dynavin ("connects, gets voltage, then loses the link")
 Observed: `SPP: connected` 17:02:20 → init OK → `0100` sent → `Link lost` 17:02:29 (~9s), then the reconnect
@@ -85,9 +118,11 @@ binder service, content provider, broadcasts, or log files.
 | `app/.../transport/BleTransport.kt` | BLE GATT "UART" (unused on the Dynavin: no BLE) |
 | `app/.../transport/ClassicTransport.kt` | SPP/RFCOMM, falls back to hidden `createRfcommSocket(1)`; reports why/when the link dropped |
 | `app/.../obd/Elm327.kt` | Command/response with `>` prompt, CAN multi-frame parsing, raw TX/RX trace hook, fail-fast on link loss |
+| `app/.../obd/Innova.kt` | Innova framing/checksum, frame parser, read-only command allow list, driver (probe, VIN, link-up, supported PIDs, streaming, one-shot reads, battery) |
 | `app/.../obd/ObdManager.kt` | Scanning (classic-only when no BLE), connect/reconnect loop, init, fake-ELM detection, PID discovery, polling, trip, DTCs, VIN, terminal, BT event logger |
 | `app/.../log/LogStore.kt` | Session log files, export zip + USB copy |
-| `app/.../probe/HeadUnitProbe.kt` | Read-only head-unit survey for the CAN path |
+| `app/.../probe/HeadUnitProbe.kt` | Read-only head-unit survey for the CAN path (copies app oat/vdex + framework code) |
+| `app/.../probe/McuTap.kt` | Passive listener on the `dynavinos` MCU service (register/unregister only), logs to mcu_<time>.txt |
 | `app/.../ui/` | Compose UI: Dash, Data, Codes, Trip, Connect, Terminal, Probe (nav rail scrolls) |
 | `app/src/test/.../ProtocolTest.kt` | Parser/decoder unit tests (8, all passing) |
 | `tools/ble_probe.py` | PC BLE scanner + GATT dump + ELM probe |
@@ -95,5 +130,7 @@ binder service, content provider, broadcasts, or log files.
 
 ## Not verified yet
 - The new logging, BT event logger, probe and export have only been compiled, not run on the Dynavin.
-- `tools/btsnoop_extract.py` has not been run (no Python on the desktop PC used on 2026-11-29).
+- Innova driver: works over SPP (car test 2026-11-29). The faster stream modes (50 ms, repeated RPM/speed) are untested.
+  Unknown: the PID-list length limit and duplicate handling, and how `48` (link-up) answers with the
+  ignition off. Diagnostics in Innova mode read MIL + monitors only (no code list, no clear).
 - No real ELM327 has ever been connected, so live polling and the dashboard are untested end-to-end.

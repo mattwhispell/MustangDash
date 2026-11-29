@@ -59,6 +59,11 @@ object HeadUnitProbe {
     private const val MAX_APK = 80L * 1024 * 1024
     private const val MAX_APK_TOTAL = 400L * 1024 * 1024
     private const val MAX_FOUND_COPY = 60L * 1024 * 1024
+    /** Budget for app oat/vdex and framework code copies (the code of pre-optimized system apps). */
+    private const val MAX_CODE_TOTAL = 250L * 1024 * 1024
+
+    /** Adds a line to the Probe tab output (and the session log), for other tools like [McuTap]. */
+    fun post(s: String) = status(s)
 
     private fun status(s: String) {
         _lines.update { (it + s).takeLast(200) }
@@ -101,6 +106,7 @@ object HeadUnitProbe {
     private class Probe(val ctx: Context, val dir: File) {
         val pm: PackageManager = ctx.packageManager
         val report = PrintWriter(File(dir, "report.txt").bufferedWriter())
+        var codeCopied = 0L
 
         fun section(title: String) {
             report.println()
@@ -164,6 +170,9 @@ object HeadUnitProbe {
                 "bins" to "ls -l /system/bin /vendor/bin /system/xbin 2>/dev/null | grep -i -E 'can|mcu|car|serial|uart|vehicle|obd|bus' ",
                 "init_rc" to "ls -l / /system/etc/init /vendor/etc/init 2>&1; cat /system/etc/init/*.rc /vendor/etc/init/*.rc /init.*.rc 2>/dev/null | grep -i -B2 -A6 -E 'can|mcu|car|serial|tty|uart|vehicle'",
                 "sdcard" to "ls -la /sdcard /storage /mnt 2>&1",
+                "dnv_code" to "ls -lR /system/priv-app/Dnv_CanLog /system/priv-app/Dnv_Vehicle /system/priv-app/Dnv_Obc /system/framework/arm /system/framework/oat 2>&1",
+                "dvncan" to "ls -laR /sdcard/DVNCAN* 2>&1",
+                "tty_users" to "ls -l /proc/*/fd 2>/dev/null | grep -i tty; cat /proc/tty/driver/* 2>&1 | head -n 50",
             )
             for ((name, cmd) in cmds) {
                 status("  shell: $name")
@@ -264,12 +273,58 @@ object HeadUnitProbe {
                     try { f.copyTo(out, overwrite = true); copied += f.length() } catch (t: Throwable) { report.println("    copy failed: $t") }
                 }
                 status("  copied ${p.packageName}")
+                // Pre-optimized system apps ship an APK without classes.dex: the code is in oat/<abi>/*.vdex.
+                copied += copyOat(File(ai.sourceDir).parentFile, File(apkDir, p.packageName + "_oat"))
             }
             // Vendor framework jars can hold the CAN/MCU client library the apps link against.
             File("/system/framework").listFiles()?.filter { it.name.endsWith(".jar") && INTERESTING.containsMatchIn(it.name) }?.forEach {
                 try { it.copyTo(File(apkDir, "framework_" + it.name), overwrite = true) } catch (_: Throwable) {}
             }
             report.println("\nCopied ${copied / 1024} KB of APKs to ${apkDir.absolutePath}")
+            frameworkCode()
+        }
+
+        /** Copies `<appDir>/oat/` (odex/vdex) if present. Returns bytes copied. */
+        fun copyOat(appDir: File?, out: File): Long {
+            val oat = File(appDir ?: return 0, "oat")
+            if (!oat.isDirectory) return 0
+            var n = 0L
+            oat.walkTopDown().filter { it.isFile }.forEach { f ->
+                if (f.length() > MAX_APK || codeCopied + f.length() > MAX_CODE_TOTAL) {
+                    report.println("    oat skipped (size ${f.length() / 1024} KB): ${f.path}"); return@forEach
+                }
+                try {
+                    val dst = File(out, f.relativeTo(oat).path).apply { parentFile?.mkdirs() }
+                    f.copyTo(dst, overwrite = true)
+                    n += f.length(); codeCopied += f.length()
+                    report.println("    code: ${f.path} (${f.length() / 1024} KB)")
+                } catch (t: Throwable) { report.println("    oat copy failed ${f.path}: $t") }
+            }
+            return n
+        }
+
+        /**
+         * The `dynavinos` binder service (android.dynavin.IDynavinOsManager) is defined in the
+         * framework, whose code lives in the boot image vdex files. Copy the ones that can hold it.
+         */
+        fun frameworkCode() {
+            val out = File(dir, "apks/framework_code").apply { mkdirs() }
+            val wanted = Regex("(?i)^(boot-framework|boot-mediatek|framework|services|mediatek|.*dynavin.*|.*dnv.*|.*autochips.*)\\.(vdex|odex|oat|jar)$")
+            val dirs = listOf("/system/framework", "/system/framework/arm", "/system/framework/arm64",
+                "/system/framework/oat/arm", "/system/framework/oat/arm64", "/vendor/framework")
+            for (d in dirs) {
+                File(d).listFiles()?.filter { it.isFile && wanted.matches(it.name) }?.forEach { f ->
+                    if (codeCopied + f.length() > MAX_CODE_TOTAL) {
+                        report.println("  framework code skipped (budget): ${f.path}"); return@forEach
+                    }
+                    try {
+                        f.copyTo(File(out, d.trim('/').replace('/', '_') + "_" + f.name), overwrite = true)
+                        codeCopied += f.length()
+                        report.println("  framework code: ${f.path} (${f.length() / 1024} KB)")
+                    } catch (t: Throwable) { report.println("  framework copy failed ${f.path}: $t") }
+                }
+            }
+            status("  copied framework code (${codeCopied / 1024 / 1024} MB of code in total)")
         }
 
         @Suppress("DEPRECATION")
@@ -330,6 +385,25 @@ object HeadUnitProbe {
                 } catch (_: Throwable) {}
             }
             report.println("Copied ${total / 1024} KB of CAN-named files to found_files/")
+
+            // The built-in CAN logger writes to /sdcard/DVNCAN<n>/ with file names that don't say "can":
+            // copy those folders whole.
+            val canDirs = (listOf(File("/sdcard")).flatMap { it.listFiles()?.toList() ?: emptyList() } + dedup)
+                .filter { it.isDirectory && Regex("(?i)^dvn.*can|canlog|can_?log").containsMatchIn(it.name) }
+                .distinctBy { try { it.canonicalPath } catch (_: Throwable) { it.path } }
+            for (d in canDirs) {
+                val files = d.walkTopDown().filter { it.isFile }.toList()
+                report.println("CAN logger folder ${d.path}: ${files.size} files")
+                for (f in files.sortedByDescending { it.lastModified() }) {
+                    report.println("  %s %10d  %s".format(fmt.format(Date(f.lastModified())), f.length(), f.path))
+                    if (total + f.length() > MAX_FOUND_COPY) continue
+                    try {
+                        f.copyTo(File(copyDir, f.path.trimStart('/').replace('/', '_')), overwrite = true)
+                        total += f.length()
+                    } catch (_: Throwable) {}
+                }
+            }
+            report.println("Copied ${total / 1024} KB in total to found_files/")
         }
 
         // ------------------------------------------------------------------ 8

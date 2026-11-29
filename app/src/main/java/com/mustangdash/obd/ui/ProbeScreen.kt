@@ -31,12 +31,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.probe.HeadUnitProbe
+import com.mustangdash.obd.probe.McuTap
 
 @Composable
 fun ProbeScreen() {
     val ctx = LocalContext.current
     val running by HeadUnitProbe.running.collectAsState()
     val lines by HeadUnitProbe.lines.collectAsState()
+    val mcuOn by McuTap.running.collectAsState()
+    val mcuSummary by McuTap.summary.collectAsState()
     val listState = rememberLazyListState()
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) listState.scrollToItem(lines.size - 1) }
 
@@ -46,9 +49,16 @@ fun ProbeScreen() {
                 Button(onClick = { HeadUnitProbe.run(ctx) }, enabled = !running) {
                     Text(if (running) "Working…" else "Run head-unit probe")
                 }
-                OutlinedButton(onClick = { HeadUnitProbe.export() }, enabled = !running) {
-                    Text("Package logs for sending")
+                OutlinedButton(onClick = { McuTap.toggle(ctx) }) {
+                    Text(if (mcuOn) "Stop CAN box listener" else "Listen to CAN box")
                 }
+                OutlinedButton(onClick = { HeadUnitProbe.export() }, enabled = !running && !mcuOn) {
+                    Text("Package logs")
+                }
+            }
+            if (mcuOn || mcuSummary.isNotEmpty()) {
+                Text(mcuSummary, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                    color = if (mcuOn) DashColors.Good else DashColors.Dim, maxLines = 3)
             }
             LazyColumn(
                 state = listState,
@@ -72,6 +82,16 @@ fun ProbeScreen() {
                 LogStore.sessionFile?.let {
                     Text("Current: ${it.name}", fontSize = 12.sp, color = DashColors.Dim)
                 }
+            }
+            Panel {
+                Text("CAN box listener", fontWeight = FontWeight.Bold)
+                Text(
+                    "Listens to the head unit's own MCU service (the one the built-in CAN apps use) and saves every " +
+                        "message to an mcu_<time>.txt file. It only listens: it never sends anything to the MCU or " +
+                        "the car. Turn it on, drive for a few minutes (use the turn signals, doors, steering), stop " +
+                        "it, then tap 'Package logs'.",
+                    fontSize = 13.sp, color = DashColors.Dim,
+                )
             }
             Panel {
                 Text("Finding the CAN data", fontWeight = FontWeight.Bold)

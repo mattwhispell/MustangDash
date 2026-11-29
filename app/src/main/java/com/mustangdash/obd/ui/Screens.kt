@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,12 +59,13 @@ import kotlinx.coroutines.delay
 
 // ------------------------------------------------------------------------------ Dashboard
 
-/** Tiles in priority order; the first 9 that the car actually reports are shown. */
+/** Tiles in priority order; the first [DASH_TILES] that the car actually reports are shown. */
 private val DASH_KEYS = listOf(
     "coolant", "ford_tft", "oiltemp", "iat", "ecuvolt", Derived.ADAPTER_V,
     Derived.ECONOMY, Derived.BOOST, "throttle", "load", "timing", "fuellevel",
-    Derived.AFR, "stft1", "ltft1", "maf",
+    Derived.AFR, "stft1", "ltft1", "maf", "stft2", "ltft2", "ambient", "baro",
 )
+private const val DASH_TILES = 12
 
 @Composable
 fun DashboardScreen() {
@@ -75,11 +77,11 @@ fun DashboardScreen() {
     val keys = DASH_KEYS
         .filter { k -> values.containsKey(k) }
         .filterNot { it == Derived.ADAPTER_V && values.containsKey("ecuvolt") }  // one voltage is enough
-        .take(9)
-        .ifEmpty { listOf("coolant", "iat", "ecuvolt", Derived.ECONOMY, "throttle", "load", "timing", "fuellevel", Derived.BOOST) }
+        .take(DASH_TILES)
+        .ifEmpty { listOf("coolant", "iat", Derived.ADAPTER_V, Derived.ECONOMY, "throttle", "load", "timing", "fuellevel", Derived.BOOST) }
 
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.fillMaxHeight().weight(0.9f), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxHeight().weight(0.8f), contentAlignment = Alignment.Center) {
             Tachometer(
                 rpm = values["rpm"],
                 speedText = speed?.let { "%.0f".format(it) } ?: "--",
@@ -93,14 +95,21 @@ fun DashboardScreen() {
                 )
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxHeight().weight(1.1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(keys, key = { it }) { k ->
-                StatTile(Units.metric(k, imperial), values[k], Modifier.height(108.dp))
+        // Every tile fits on screen: the grid divides the available height instead of scrolling.
+        BoxWithConstraints(Modifier.fillMaxHeight().weight(1.2f)) {
+            val gap = 8.dp
+            val cols = if (maxWidth >= 420.dp) 3 else 2
+            val rows = (keys.size + cols - 1) / cols
+            val tileH = (maxHeight - gap * (rows - 1)) / rows
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                keys.chunked(cols).forEach { rowKeys ->
+                    Row(Modifier.fillMaxWidth().height(tileH), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        rowKeys.forEach { k ->
+                            StatTile(Units.metric(k, imperial), values[k], Modifier.weight(1f).fillMaxHeight())
+                        }
+                        repeat(cols - rowKeys.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
         }
     }
@@ -121,7 +130,7 @@ fun DataScreen() {
         return
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(260.dp),
+        columns = GridCells.Adaptive(220.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -131,14 +140,14 @@ fun DataScreen() {
             val shown = raw?.let { m?.convert?.invoke(it) }
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(DashColors.Panel)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(m?.label ?: k, color = DashColors.Dim, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                Text(m?.label ?: k, color = DashColors.Dim, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2)
                 Text(
                     if (shown != null && m != null) Units.format(shown, m.decimals) else "…",
                     color = levelColor(raw?.let { m?.level?.invoke(it) } ?: 0),
-                    fontSize = 22.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+                    fontSize = 20.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(m?.unit ?: "", color = DashColors.Dim, fontSize = 13.sp)
@@ -263,10 +272,13 @@ fun TripScreen() {
             items(cells, key = { it.first }) { (label, v) ->
                 Panel(Modifier.height(120.dp)) {
                     Text(label, color = DashColors.Dim, fontSize = 14.sp)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(v.first, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        Spacer(Modifier.width(6.dp))
-                        Text(v.second, color = DashColors.Dim, modifier = Modifier.padding(bottom = 6.dp))
+                    Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.Bottom) {
+                        // Explicit color: without it Text falls back to black outside a Surface.
+                        AutoSizeText(v.first, Modifier.weight(1f).fillMaxHeight(), sample = "8,888.8", maxSize = 44.sp,
+                            fontWeight = FontWeight.Bold, color = DashColors.Text, align = Alignment.CenterStart)
+                        if (v.second.isNotEmpty()) {
+                            Text(v.second, color = DashColors.Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                        }
                     }
                 }
             }
@@ -352,9 +364,9 @@ fun ConnectScreen(onRequestPermissions: () -> Unit) {
                 Text("About your adapter", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "The Hyper Tough HT500 is an Innova-made BLE tool for RepairSolutions2. If it doesn't speak the " +
-                        "standard ELM327 language, the status bar will say so — open the Terminal tab to see exactly " +
-                        "what it replied. Any ELM327 adapter (BLE or Classic) works with this app.",
+                    "The Hyper Tough HT500 (Innova) is read with Innova's own protocol over Classic Bluetooth: live " +
+                        "data, VIN, battery and check-engine status. Its trouble-code list can't be read yet. Any " +
+                        "standard ELM327 adapter (BLE or Classic) also works. The Terminal tab shows every exchange.",
                     fontSize = 13.sp, color = DashColors.Dim,
                 )
             }
