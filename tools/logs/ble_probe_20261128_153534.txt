@@ -1,0 +1,35 @@
+BLE probe 2026-11-28 15:35:34  (log: C:\Users\mattw\BLEApps\MustangDash\tools\ble_probe_20261128_153534.txt)
+
+Connecting to DC:0D:30:62:03:54...
+Connected. MTU=200
+
+=== GATT table ===
+
+Service 1800  (Generic Access Profile)
+  Char 2A00  handle=0x0002  [read]  (Device Name)
+      value: 43 6F 64 65 52 65 61 64 65 72 33 31 43   'CodeReader31C'
+  Char 2A01  handle=0x0004  [read]  (Appearance)
+      value: 00 00   '..'
+
+Service 1801  (Generic Attribute Profile)
+  Char 2A05  handle=0x0007  [read]  (Service Changed)
+      value:    ''
+
+Service FFF0  (Vendor specific)
+  Char FFF1  handle=0x000A  [notify]  (Vendor specific)
+      desc 2902 (Client Characteristic Configuration): 00 00  '..'
+  Char FFF2  handle=0x000D  [write,write-without-response]  (Vendor specific)
+
+Service 180A  (Device Information)
+  Char 2A25  handle=0x0010  [read]  (Serial Number String)
+      value: 44 43 30 44 33 30 36 32 30 33 35 34   'DC0D30620354'
+  Char 2A28  handle=0x0012  [read]  (Software Revision String)
+      value: 31 2E 37 2E 30   '1.7.0'
+  Char 2A27  handle=0x0014  [read]  (Hardware Revision String)
+      value: 31 2E 30   '1.0'
+  Char 2A29  handle=0x0016  [read]  (Manufacturer Name String)
+      value: 46 65 61 73 79 63 6F 6D   'Feasycom'
+  Char 2A24  handle=0x0018  [read]  (Model Number String)
+      value: 46 53 43 2D 42 54 38 32 35   'FSC-BT825'
+
+Saved to C:\Users\mattw\BLEApps\MustangDash\tools\ble_probe_20261128_153534.txt

@@ -1,0 +1,833 @@
+package com.mustangdash.obd.obd
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import android.content.SharedPreferences
+import android.os.SystemClock
+import com.mustangdash.obd.transport.BleTransport
+import com.mustangdash.obd.transport.ClassicTransport
+import com.mustangdash.obd.transport.ObdTransport
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+sealed class ConnState {
+    data object Idle : ConnState()
+    data class Connecting(val step: String) : ConnState()
+    /** Link is up and the adapter speaks ELM327, but the car is not answering (ignition off?). */
+    data class WaitingForCar(val adapter: String) : ConnState()
+    data class Live(val adapter: String, val protocol: String) : ConnState()
+    /** Link is up but the adapter never answered an ELM327 command (proprietary protocol?). */
+    data class NotElm(val detail: String) : ConnState()
+    data class Failed(val reason: String) : ConnState()
+}
+
+data class FoundDevice(
+    val name: String,
+    val address: String,
+    val type: Int,          // BluetoothDevice.DEVICE_TYPE_*
+    val bonded: Boolean,
+    val rssi: Int? = null,
+    val seenInBleScan: Boolean = false,
+) {
+    val typeLabel: String get() = when (type) {
+        BluetoothDevice.DEVICE_TYPE_LE -> "BLE"
+        BluetoothDevice.DEVICE_TYPE_CLASSIC -> "Classic"
+        BluetoothDevice.DEVICE_TYPE_DUAL -> "Dual"
+        else -> if (seenInBleScan) "BLE" else "Unknown"
+    }
+    val looksLikeObd: Boolean get() =
+        name.contains("OBD", true) || name.contains("ELM", true) || name.contains("VLINK", true) ||
+            name.contains("Vgate", true) || name.contains("Innova", true) || name.contains("HT500", true)
+}
+
+data class Monitor(val name: String, val complete: Boolean)
+
+data class DiagState(
+    val loading: Boolean = false,
+    val milOn: Boolean? = null,
+    val storedCount: Int? = null,
+    val codes: List<Dtc> = emptyList(),
+    val monitors: List<Monitor> = emptyList(),
+    val message: String? = null,
+    val readAt: String? = null,
+)
+
+data class TripState(
+    val distanceKm: Double = 0.0,
+    val fuelL: Double = 0.0,
+    val maxSpeedKmh: Double = 0.0,
+    val maxRpm: Double = 0.0,
+    val zeroToSixty: Double? = null,
+    val bestZeroToSixty: Double? = null,
+    val startedAt: Long = SystemClock.elapsedRealtime(),
+)
+
+@SuppressLint("MissingPermission")
+object ObdManager {
+
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
+            // Never let a Bluetooth hiccup crash the head unit app.
+            log("Unexpected error: ${t.message ?: t.javaClass.simpleName}")
+        }
+    )
+    private lateinit var appContext: Context
+    private lateinit var prefs: SharedPreferences
+    private var btAdapter: BluetoothAdapter? = null
+
+    private val _state = MutableStateFlow<ConnState>(ConnState.Idle)
+    val state: StateFlow<ConnState> = _state.asStateFlow()
+
+    /** Latest decoded values, metric, keyed by [Pid.key] plus derived keys (see [Derived]). */
+    private val _values = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val values: StateFlow<Map<String, Double>> = _values.asStateFlow()
+
+    /** PIDs the car said it supports (or Ford ones that answered). */
+    private val _supported = MutableStateFlow<List<Pid>>(emptyList())
+    val supported: StateFlow<List<Pid>> = _supported.asStateFlow()
+
+    private val _log = MutableStateFlow<List<String>>(emptyList())
+    val log: StateFlow<List<String>> = _log.asStateFlow()
+
+    private val _devices = MutableStateFlow<List<FoundDevice>>(emptyList())
+    val devices: StateFlow<List<FoundDevice>> = _devices.asStateFlow()
+
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+
+    private val _diag = MutableStateFlow(DiagState())
+    val diag: StateFlow<DiagState> = _diag.asStateFlow()
+
+    private val _trip = MutableStateFlow(TripState())
+    val trip: StateFlow<TripState> = _trip.asStateFlow()
+
+    private val _vin = MutableStateFlow<String?>(null)
+    val vin: StateFlow<String?> = _vin.asStateFlow()
+
+    private val _imperial = MutableStateFlow(true)
+    val imperial: StateFlow<Boolean> = _imperial.asStateFlow()
+
+    private val _pollRate = MutableStateFlow(0.0)
+    /** Requests per second actually achieved, shown in the status bar. */
+    val pollRate: StateFlow<Double> = _pollRate.asStateFlow()
+
+    private var transport: ObdTransport? = null
+    private var elm: Elm327? = null
+    private var sessionJob: Job? = null
+    private var isCan = false
+    private var useResponseCountSuffix = true
+    @Volatile private var pollPaused = false
+    private var userDisconnected = false
+
+    object Derived {
+        const val ECONOMY = "d_economy"      // L/100km instantaneous
+        const val FUEL_LPH = "d_fuel_lph"
+        const val BOOST = "d_boost"          // kPa relative to baro (negative = vacuum)
+        const val AFR = "d_afr"
+        const val ADAPTER_V = "d_adapter_v"  // ATRV battery voltage
+    }
+
+    fun init(context: Context) {
+        if (::appContext.isInitialized) return
+        appContext = context.applicationContext
+        prefs = appContext.getSharedPreferences("obd", Context.MODE_PRIVATE)
+        _imperial.value = prefs.getBoolean("imperial", true)
+        btAdapter = (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+    }
+
+    fun setImperial(v: Boolean) {
+        _imperial.value = v
+        prefs.edit().putBoolean("imperial", v).apply()
+    }
+
+    val savedAddress: String? get() = prefs.getString("addr", null)
+
+    fun log(msg: String) {
+        val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        _log.update { (it + "$ts  $msg").takeLast(800) }
+    }
+
+    fun clearLog() { _log.value = emptyList() }
+
+    // ---------------------------------------------------------------- device discovery
+
+    fun bluetoothReady(): Boolean = btAdapter?.isEnabled == true
+
+    fun refreshBonded() {
+        val a = btAdapter ?: return
+        val bonded = try { a.bondedDevices.orEmpty() } catch (_: SecurityException) { emptySet() }
+        _devices.update { cur ->
+            val map = cur.associateBy { it.address }.toMutableMap()
+            for (d in bonded) {
+                val old = map[d.address]
+                map[d.address] = FoundDevice(
+                    name = d.name ?: old?.name ?: d.address, address = d.address, type = d.type,
+                    bonded = true, rssi = old?.rssi, seenInBleScan = old?.seenInBleScan == true,
+                )
+            }
+            sortDevices(map.values)
+        }
+    }
+
+    private fun sortDevices(c: Collection<FoundDevice>) =
+        c.sortedWith(compareByDescending<FoundDevice> { it.looksLikeObd }.thenByDescending { it.rssi ?: -999 })
+
+    private fun onDeviceFound(d: BluetoothDevice, advName: String?, rssi: Int?, viaBle: Boolean) {
+        val name = advName ?: d.name ?: return  // skip nameless beacons
+        _devices.update { cur ->
+            val map = cur.associateBy { it.address }.toMutableMap()
+            val old = map[d.address]
+            map[d.address] = FoundDevice(
+                name = name, address = d.address, type = d.type,
+                bonded = d.bondState == BluetoothDevice.BOND_BONDED, rssi = rssi ?: old?.rssi,
+                seenInBleScan = viaBle || old?.seenInBleScan == true,
+            )
+            sortDevices(map.values)
+        }
+        maybeAutoConnect(d, name)
+    }
+
+    private var modernScanFailed: CompletableDeferred<Int>? = null
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            onDeviceFound(result.device, result.scanRecord?.deviceName, result.rssi, viaBle = true)
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            val why = when (errorCode) {
+                1 -> "already started"
+                2 -> "app registration failed"
+                3 -> "internal Bluetooth error"
+                4 -> "BLE scanning not supported by this hardware"
+                5 -> "out of hardware resources"
+                6 -> "scanning too frequently"
+                else -> "unknown"
+            }
+            log("BLE scan failed: $errorCode ($why)")
+            modernScanFailed?.complete(errorCode)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private val legacyLeCallback = BluetoothAdapter.LeScanCallback { device, rssi, _ ->
+        onDeviceFound(device, null, rssi, viaBle = true)
+    }
+    private var legacyScanRunning = false
+
+    private var discoveryReceiver: BroadcastReceiver? = null
+    private var scanJob: Job? = null
+    private var envLogged = false
+
+    private fun logEnvironment() {
+        if (envLogged) return
+        envLogged = true
+        val pm = appContext.packageManager
+        val a = btAdapter
+        log("Device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        log("Bluetooth: enabled=${a?.isEnabled} BLE feature=${pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)} " +
+            "leScanner=${a?.bluetoothLeScanner != null} name=${try { a?.name } catch (_: SecurityException) { "?" }}")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            log("BLE caps: 2M PHY=${a?.isLe2MPhySupported} extended adv=${a?.isLeExtendedAdvertisingSupported}")
+        }
+    }
+
+    /**
+     * Finds adapters. Tries, in order: the modern BLE scanner, the legacy BLE scan API (some head
+     * unit stacks only implement that one), then classic Bluetooth discovery (which on dual-mode
+     * chips also reports BLE devices).
+     */
+    fun startScan(durationMs: Long = 15_000) {
+        val a = btAdapter ?: run { log("No Bluetooth adapter"); return }
+        if (_scanning.value) return
+        logEnvironment()
+        refreshBonded()
+        if (!a.isEnabled) { log("Bluetooth is off"); return }
+        _scanning.value = true
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            val failed = CompletableDeferred<Int>()
+            modernScanFailed = failed
+            val scanner = a.bluetoothLeScanner
+            if (scanner == null) failed.complete(-1)
+            else try {
+                log("Scanning (BLE)…")
+                scanner.startScan(scanCallback)
+            } catch (e: Throwable) {
+                log("BLE scan threw: ${e.message}")
+                failed.complete(-2)
+            }
+            if (withTimeoutOrNull(2_000) { failed.await() } != null) {
+                try { scanner?.stopScan(scanCallback) } catch (_: Throwable) {}
+                @Suppress("DEPRECATION")
+                legacyScanRunning = try { a.startLeScan(legacyLeCallback) } catch (_: Throwable) { false }
+                log(if (legacyScanRunning) "Fallback: legacy BLE scan started" else "Fallback: legacy BLE scan also refused")
+                if (!legacyScanRunning) startClassicDiscovery(a)
+            }
+            delay(durationMs)
+            stopScan()
+            if (_devices.value.none { it.looksLikeObd }) {
+                log("Scan finished, no OBD adapter seen. If this keeps happening, try 'Restart Bluetooth', " +
+                    "or enter the adapter's address manually.")
+            }
+        }
+    }
+
+    private fun startClassicDiscovery(a: BluetoothAdapter) {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.action != BluetoothDevice.ACTION_FOUND) return
+                @Suppress("DEPRECATION")
+                val d: BluetoothDevice = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) ?: return
+                val rssi = i.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt().takeIf { it != Short.MIN_VALUE.toInt() }
+                onDeviceFound(d, i.getStringExtra(BluetoothDevice.EXTRA_NAME), rssi, viaBle = false)
+            }
+        }
+        ContextCompat.registerReceiver(appContext, r, IntentFilter(BluetoothDevice.ACTION_FOUND), ContextCompat.RECEIVER_EXPORTED)
+        discoveryReceiver = r
+        val ok = try { a.startDiscovery() } catch (_: Throwable) { false }
+        log(if (ok) "Fallback: classic Bluetooth discovery started" else "Classic discovery refused too")
+    }
+
+    fun stopScan() {
+        val a = btAdapter
+        try { a?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Throwable) {}
+        if (legacyScanRunning) {
+            @Suppress("DEPRECATION")
+            try { a?.stopLeScan(legacyLeCallback) } catch (_: Throwable) {}
+            legacyScanRunning = false
+        }
+        discoveryReceiver?.let {
+            try { a?.cancelDiscovery() } catch (_: Throwable) {}
+            try { appContext.unregisterReceiver(it) } catch (_: Throwable) {}
+        }
+        discoveryReceiver = null
+        _scanning.value = false
+    }
+
+    /** Turns Bluetooth off and on again; clears "internal error" scan failures on many head units. */
+    @Suppress("DEPRECATION")
+    fun restartBluetooth() {
+        val a = btAdapter ?: return
+        scope.launch {
+            disconnect()
+            stopScan()
+            log("Restarting Bluetooth…")
+            val off = try { a.disable() } catch (e: Throwable) { log("Can't toggle Bluetooth: ${e.message}"); return@launch }
+            if (!off) { log("System refused to turn Bluetooth off; toggle it manually in Settings"); return@launch }
+            withTimeoutOrNull(8_000) { while (a.state != BluetoothAdapter.STATE_OFF) delay(200) }
+            a.enable()
+            val on = withTimeoutOrNull(10_000) { while (a.state != BluetoothAdapter.STATE_ON) delay(200); true }
+            log(if (on == true) "Bluetooth back on" else "Bluetooth didn't come back on — check Settings")
+            if (on == true) { delay(1_500); userDisconnected = false; autoStartOrScan() }
+        }
+    }
+
+    private fun autoStartOrScan() {
+        val saved = savedAddress
+        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true)) else startScan()
+    }
+
+    /** Connect without scanning, e.g. with an address read off a phone BLE scanner app. */
+    fun connectManual(address: String): Boolean {
+        val addr = address.trim().uppercase().replace('-', ':')
+        if (!BluetoothAdapter.checkBluetoothAddress(addr)) {
+            log("'$address' isn't a Bluetooth address (format AA:BB:CC:DD:EE:FF)")
+            return false
+        }
+        log("Manual connect to $addr")
+        connect(addr, preferBle = true)
+        return true
+    }
+
+    /** First launch convenience: connect to the first device named like an OBD adapter. */
+    private fun maybeAutoConnect(d: BluetoothDevice, name: String) {
+        val saved = savedAddress
+        val want = if (saved != null) d.address == saved else name.equals("OBDII", true)
+        if (want && (_state.value is ConnState.Idle || _state.value is ConnState.Failed) && !userDisconnected) {
+            stopScan()
+            connect(d.address, preferBle = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- connection
+
+    /** Called on app start: reconnect to the last adapter if there is one, else scan for "OBDII". */
+    fun autoStart() {
+        if (_state.value !is ConnState.Idle) return
+        val saved = savedAddress
+        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true)) else startScan()
+    }
+
+    fun connect(address: String, preferBle: Boolean) {
+        val a = btAdapter ?: run { _state.value = ConnState.Failed("No Bluetooth on this device"); return }
+        userDisconnected = false
+        sessionJob?.cancel()
+        transport?.close()
+        stopScan()
+        sessionJob = scope.launch {
+            val device = a.getRemoteDevice(address)
+            val order = when (device.type) {
+                BluetoothDevice.DEVICE_TYPE_LE -> listOf(true)
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> listOf(false)
+                else -> if (preferBle) listOf(true, false) else listOf(false, true)
+            }
+            var attempt = 0
+            while (isActive && !userDisconnected) {
+                var linked = false
+                for (ble in order) {
+                    _state.value = ConnState.Connecting(if (ble) "Connecting (BLE)…" else "Connecting (Classic)…")
+                    val t: ObdTransport = if (ble) BleTransport(appContext, device, ::log) else ClassicTransport(a, device, ::log)
+                    try {
+                        t.connect()
+                    } catch (e: TimeoutCancellationException) {
+                        log("Connect timed out")
+                        t.close()
+                        continue
+                    } catch (e: CancellationException) {
+                        t.close(); throw e
+                    } catch (e: Throwable) {
+                        log("Connect failed: ${e.message ?: e.javaClass.simpleName}")
+                        t.close()
+                        continue
+                    }
+                    transport = t
+                    prefs.edit().putString("addr", address).putBoolean("ble", ble).apply()
+                    linked = true
+                    val dropped = try {
+                        runSession(t)
+                    } catch (e: TimeoutCancellationException) {
+                        log("Session timeout: ${e.message}"); true
+                    } catch (e: CancellationException) {
+                        t.close(); throw e
+                    } catch (e: Throwable) {
+                        log("Session error: ${e.message ?: e.javaClass.simpleName}"); true
+                    }
+                    if (!dropped) return@launch     // NotElm: keep link open so the Terminal tab works
+                    t.close()
+                    break
+                }
+                if (userDisconnected) break
+                attempt++
+                if (!linked) _state.value = ConnState.Failed("Could not reach adapter (attempt $attempt). Retrying…")
+                delay(if (attempt < 5) 3_000 else 10_000)
+            }
+        }
+    }
+
+    fun disconnect() {
+        userDisconnected = true
+        sessionJob?.cancel()
+        transport?.close()
+        transport = null
+        elm = null
+        _state.value = ConnState.Idle
+    }
+
+    fun forgetDevice() {
+        disconnect()
+        prefs.edit().remove("addr").apply()
+    }
+
+    /**
+     * Runs init + polling on a connected link. Returns true if the link dropped (caller should
+     * reconnect), false if we deliberately stopped (adapter is not ELM327).
+     */
+    private suspend fun runSession(t: ObdTransport): Boolean {
+        var dropped = false
+        t.onDisconnected = { reason ->
+            dropped = true
+            log("Link lost: $reason")
+        }
+        val e = Elm327(t, ::log)
+        elm = e
+        _state.value = ConnState.Connecting("Talking to adapter…")
+
+        val id = identifyAdapter(e)
+        if (id == null) {
+            val hex = e.lastRawHex.trim()
+            _state.value = ConnState.NotElm(
+                if (hex.isEmpty()) "Connected, but the adapter sent nothing back to ELM327 commands."
+                else "Connected, but the adapter replied with non-ELM data: $hex"
+            )
+            log("Adapter did not answer ATZ/ATI. It probably uses a proprietary protocol (Innova/RepairSolutions).")
+            log("Use the Terminal tab to experiment, or use a standard ELM327 adapter.")
+            return false
+        }
+        log("Adapter: $id")
+
+        try {
+            for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0")) e.send(cmd)
+        } catch (ex: Throwable) {
+            if (ex is CancellationException && ex !is TimeoutCancellationException) throw ex
+            log("Init command failed: ${ex.message}")
+            return true
+        }
+
+        // Wait for the car (ignition on).
+        while (!dropped) {
+            readAdapterVoltage(e)
+            _state.value = ConnState.Connecting("Searching for vehicle protocol…")
+            val ok = try { discoverVehicle(e) } catch (ex: TimeoutCancellationException) { false }
+            if (ok) break
+            _state.value = ConnState.WaitingForCar(id)
+            delay(5_000)
+        }
+        if (dropped) return true
+
+        val proto = try { e.send("ATDP").firstOrNull() ?: "?" } catch (_: Throwable) { "?" }
+        _state.value = ConnState.Live(id, proto.removePrefix("AUTO, "))
+        scope.launch { readVin(e) }
+
+        return pollLoop(e) { dropped }
+    }
+
+    private suspend fun identifyAdapter(e: Elm327): String? {
+        for ((cmd, timeout) in listOf("ATZ" to 4_000L, "ATI" to 2_000L, "ATI" to 2_000L)) {
+            try {
+                val r = e.send(cmd, timeout)
+                val id = r.firstOrNull { it.contains("ELM", true) || it.contains("OBD", true) || it.contains("STN", true) }
+                if (id != null) return id
+                if (r.isNotEmpty()) return r.last()   // answered with a prompt — ELM-ish enough
+            } catch (_: TimeoutCancellationException) {
+            }
+        }
+        return null
+    }
+
+    private suspend fun readAdapterVoltage(e: Elm327) {
+        try {
+            val v = e.send("ATRV").firstOrNull()?.removeSuffix("V")?.toDoubleOrNull()
+            if (v != null) putValue(Derived.ADAPTER_V, v)
+        } catch (_: TimeoutCancellationException) {}
+    }
+
+    /** Sends 0100 (protocol auto-search), reads supported-PID bitmaps. */
+    private suspend fun discoverVehicle(e: Elm327): Boolean {
+        val first = query(e, "0100", timeoutMs = 12_000) ?: return false
+        val dpn = try { e.send("ATDPN").firstOrNull().orEmpty().removePrefix("A") } catch (_: Throwable) { "" }
+        isCan = dpn.firstOrNull() in '6'..'9' || dpn.firstOrNull() in 'A'..'C'
+        if (isCan) {
+            // Talk to the PCM directly: required for Ford mode 22 PIDs, and avoids replies from other modules.
+            val r = try { e.send("ATSH7E0") } catch (_: Throwable) { listOf("?") }
+            if (r.any { it.contains("?") }) log("Adapter rejected ATSH; Ford PIDs disabled")
+        }
+        val supportedNums = mutableSetOf<Int>()
+        var bitmap: IntArray? = first
+        var base = 0
+        while (bitmap != null && bitmap.size >= 4) {
+            for (i in 0 until 32) {
+                if ((bitmap[i / 8] shr (7 - i % 8)) and 1 == 1) supportedNums += base + i + 1
+            }
+            if (!supportedNums.contains(base + 0x20) || base >= 0xA0) break
+            base += 0x20
+            bitmap = query(e, "01%02X".format(base))
+        }
+        log("Car supports mode 01 PIDs: " + supportedNums.sorted().joinToString(" ") { "%02X".format(it) })
+
+        val list = Pids.standard.filter { it.pidNumber in supportedNums }.toMutableList()
+        if (isCan) {
+            for (p in Pids.ford) {
+                val data = query(e, p.request)
+                if (data != null && p.decode(data) != null) list += p else log("${p.name}: not supported by this PCM")
+            }
+        }
+        _supported.value = list
+        return true
+    }
+
+    /**
+     * Sends an OBD request and returns the data bytes after the echoed header, or null if the
+     * ECU did not answer / answered negatively.
+     */
+    private suspend fun query(e: Elm327, req: String, timeoutMs: Long = 2_500): IntArray? {
+        val mode = req.substring(0, 2).toInt(16)
+        val echo = req.substring(2).chunked(2).map { it.toInt(16) }
+        val withCount = useResponseCountSuffix && mode in listOf(0x01, 0x22) && isCan
+        val lines = try {
+            e.send(if (withCount) req + "1" else req, timeoutMs)
+        } catch (ex: TimeoutCancellationException) {
+            return null
+        }
+        if (withCount && lines.any { it.trim() == "?" }) {
+            log("Adapter doesn't support response-count suffix; disabling")
+            useResponseCountSuffix = false
+            return query(e, req, timeoutMs)
+        }
+        for (bytes in Elm327.parseLines(lines)) {
+            val b = bytes.map { it.toInt() and 0xFF }
+            if (b.size >= 1 + echo.size && b[0] == mode + 0x40 && b.subList(1, 1 + echo.size) == echo) {
+                return b.drop(1 + echo.size).toIntArray()
+            }
+        }
+        return null
+    }
+
+    // ---------------------------------------------------------------- polling
+
+    private suspend fun pollLoop(e: Elm327, isDropped: () -> Boolean): Boolean {
+        e.verbose = false
+        log("Live polling started (terminal echo off for poll traffic)")
+        val pids = _supported.value
+        val fast = pids.filter { it.fast }
+        val slow = pids.filterNot { it.fast }
+        var slowIdx = 0
+        var cycle = 0
+        var failures = 0
+        var reqCount = 0
+        var rateT0 = SystemClock.elapsedRealtime()
+        var lastTripT = SystemClock.elapsedRealtime()
+        var launchStart: Long? = null
+
+        try {
+            while (!isDropped()) {
+                if (pollPaused) { delay(200); continue }
+                val batch = fast + List(minOf(2, slow.size)) { slow[(slowIdx + it) % slow.size] }
+                slowIdx += 2
+                for (p in batch) {
+                    val data = try {
+                        query(e, p.request)
+                    } catch (ex: CancellationException) {
+                        throw ex
+                    } catch (ex: Throwable) {
+                        log("Write failed: ${ex.message}"); return true
+                    }
+                    reqCount++
+                    val v = data?.let { p.decode(it) }
+                    if (v != null) { putValue(p.key, v); failures = 0 } else failures++
+                }
+                if (cycle % 25 == 0) readAdapterVoltage(e)
+                cycle++
+
+                // Car turned off: every request failing for a while.
+                if (failures > 3 * maxOf(batch.size, 1)) {
+                    log("Vehicle stopped responding (ignition off?)")
+                    _state.value = ConnState.WaitingForCar((state.value as? ConnState.Live)?.adapter ?: "ELM327")
+                    e.verbose = true
+                    while (!isDropped()) {
+                        delay(5_000)
+                        if (query(e, "0100", 6_000) != null) break
+                    }
+                    e.verbose = false
+                    val proto = try { e.send("ATDP").firstOrNull() ?: "?" } catch (_: Throwable) { "?" }
+                    _state.value = ConnState.Live((state.value as? ConnState.WaitingForCar)?.adapter ?: "ELM327", proto)
+                    failures = 0
+                    continue
+                }
+
+                // Derived values + trip computer.
+                val now = SystemClock.elapsedRealtime()
+                val dt = (now - lastTripT) / 1000.0
+                lastTripT = now
+                launchStart = updateDerived(dt, now, launchStart)
+
+                if (now - rateT0 >= 2_000) {
+                    _pollRate.value = reqCount * 1000.0 / (now - rateT0)
+                    reqCount = 0; rateT0 = now
+                }
+            }
+        } finally {
+            e.verbose = true
+        }
+        return true
+    }
+
+    private fun updateDerived(dt: Double, now: Long, launchStart0: Long?): Long? {
+        var launchStart = launchStart0
+        val v = _values.value
+        val speed = v["speed"] ?: 0.0
+        val maf = v["maf"]
+        val lph = v["fuelrate"] ?: maf?.let { it / 14.7 / 745.0 * 3600.0 }   // g/s air -> L/h gasoline
+        if (lph != null) {
+            putValue(Derived.FUEL_LPH, lph)
+            if (speed > 3) putValue(Derived.ECONOMY, lph / speed * 100.0)
+        }
+        val map = v["map"]; val baro = v["baro"]
+        if (map != null) putValue(Derived.BOOST, map - (baro ?: 101.3))
+        v["o2_b1s1"]?.let { putValue(Derived.AFR, it * 14.7) }
+
+        val rpm = v["rpm"] ?: 0.0
+        _trip.update { t ->
+            var last = t.zeroToSixty
+            var best = t.bestZeroToSixty
+            val start = launchStart
+            if (speed < 1.0) {
+                launchStart = now
+            } else if (start != null && speed >= 96.56) {   // 60 mph
+                val run = (now - start) / 1000.0
+                if (run in 2.0..30.0) {                      // ignore nonsense (rolling starts, crawling)
+                    last = run
+                    best = if (best == null) run else minOf(best, run)
+                }
+                launchStart = null
+            }
+            t.copy(
+                distanceKm = t.distanceKm + speed * dt / 3600.0,
+                fuelL = t.fuelL + (lph ?: 0.0) * dt / 3600.0,
+                maxSpeedKmh = maxOf(t.maxSpeedKmh, speed),
+                maxRpm = maxOf(t.maxRpm, rpm),
+                zeroToSixty = last,
+                bestZeroToSixty = best,
+            )
+        }
+        return launchStart
+    }
+
+    fun resetTrip() { _trip.value = TripState() }
+
+    private fun putValue(key: String, v: Double) {
+        _values.update { it + (key to v) }
+    }
+
+    // ---------------------------------------------------------------- diagnostics
+
+    fun readDiagnostics() {
+        val e = elm ?: return
+        scope.launch {
+            pollPaused = true
+            _diag.update { it.copy(loading = true, message = null) }
+            try {
+                val status = query(e, "0101")
+                val stored = readCodes(e, "03", 0x43, pending = false)
+                val pending = readCodes(e, "07", 0x47, pending = true)
+                val monitors = status?.let { parseMonitors(it) } ?: emptyList()
+                _diag.value = DiagState(
+                    loading = false,
+                    milOn = status?.let { it[0] and 0x80 != 0 },
+                    storedCount = status?.let { it[0] and 0x7F },
+                    codes = (stored + pending.filter { p -> stored.none { it.code == p.code } }),
+                    monitors = monitors,
+                    message = if (status == null) "No answer from the PCM" else null,
+                    readAt = SimpleDateFormat("h:mm a", Locale.US).format(Date()),
+                )
+            } catch (ex: Throwable) {
+                if (ex is CancellationException && ex !is TimeoutCancellationException) throw ex
+                _diag.update { it.copy(loading = false, message = "Read failed: ${ex.message}") }
+            } finally {
+                pollPaused = false
+            }
+        }
+    }
+
+    private suspend fun readCodes(e: Elm327, service: String, responseByte: Int, pending: Boolean): List<Dtc> {
+        val lines = try { e.send(service, 5_000) } catch (_: TimeoutCancellationException) { return emptyList() }
+        val out = mutableListOf<Dtc>()
+        for (bytes in Elm327.parseLines(lines)) {
+            val b = bytes.map { it.toInt() and 0xFF }
+            if (b.isEmpty() || b[0] != responseByte) continue
+            val payload = if (isCan) b.drop(2) else b.drop(1)   // CAN adds a DTC-count byte
+            for (i in 0 until payload.size / 2) {
+                val b1 = payload[i * 2]; val b2 = payload[i * 2 + 1]
+                if (b1 == 0 && b2 == 0) continue
+                out += Dtc(DtcInfo.decode(b1, b2), pending)
+            }
+        }
+        return out.distinctBy { it.code }
+    }
+
+    private fun parseMonitors(d: IntArray): List<Monitor> {
+        if (d.size < 4) return emptyList()
+        val b = d[1]; val c = d[2]; val dd = d[3]
+        val list = mutableListOf<Monitor>()
+        // Continuous monitors: B bits 0-2 = supported, bits 4-6 = NOT complete.
+        listOf("Misfire", "Fuel System", "Components").forEachIndexed { i, n ->
+            if (b shr i and 1 == 1) list += Monitor(n, (b shr (i + 4)) and 1 == 0)
+        }
+        // Spark-ignition non-continuous monitors: C = supported, D = NOT complete.
+        listOf("Catalyst", "Heated Catalyst", "EVAP System", "Secondary Air", "A/C Refrigerant",
+            "O2 Sensor", "O2 Sensor Heater", "EGR / VVT").forEachIndexed { i, n ->
+            if (c shr i and 1 == 1) list += Monitor(n, (dd shr i) and 1 == 0)
+        }
+        return list
+    }
+
+    fun clearCodes() {
+        val e = elm ?: return
+        scope.launch {
+            pollPaused = true
+            try {
+                val r = try { e.send("04", 5_000) } catch (_: TimeoutCancellationException) { emptyList() }
+                val ok = Elm327.parseLines(r).any { it.isNotEmpty() && (it[0].toInt() and 0xFF) == 0x44 }
+                log(if (ok) "Codes cleared" else "Clear codes failed: ${r.joinToString(" ")}")
+                _diag.update { it.copy(message = if (ok) "Codes cleared. Monitors will reset to incomplete." else "Clear failed — engine must be OFF, ignition ON.") }
+            } finally {
+                pollPaused = false
+            }
+            if (_diag.value.message?.startsWith("Codes cleared") == true) readDiagnostics()
+        }
+    }
+
+    private suspend fun readVin(e: Elm327) {
+        pollPaused = true
+        try {
+            val r = try { e.send("0902", 5_000) } catch (_: TimeoutCancellationException) { return }
+            val bytes = Elm327.parseLines(r).flatMap { it.toList() }.map { it.toInt() and 0xFF }
+            val chars = bytes.filter { it in 0x30..0x5A }.map { it.toChar() }.joinToString("")
+            if (chars.length >= 17) {
+                _vin.value = chars.takeLast(17)
+                log("VIN ${_vin.value}")
+            }
+        } finally {
+            pollPaused = false
+        }
+    }
+
+    // ---------------------------------------------------------------- terminal
+
+    /** Sends a user-typed command. "hex:01 02 0A" sends raw bytes without CR. */
+    fun terminalSend(cmd: String) {
+        val e = elm ?: run { log("Not connected"); return }
+        scope.launch {
+            pollPaused = true
+            val wasVerbose = e.verbose
+            e.verbose = true
+            try {
+                if (cmd.startsWith("hex:", true)) {
+                    val bytes = cmd.substring(4).replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                    e.sendRaw(bytes)
+                    log("sent raw ${bytes.size} bytes; waiting 1.5s for reply…")
+                    delay(1_500)
+                    log("raw reply: [${e.lastRawHex.trim()}]")
+                } else {
+                    e.send(cmd.trim().uppercase(), 6_000)
+                }
+            } catch (ex: TimeoutCancellationException) {
+                // already logged by Elm327
+            } catch (ex: Throwable) {
+                if (ex is CancellationException) throw ex
+                log("Error: ${ex.message}")
+            } finally {
+                e.verbose = wasVerbose
+                pollPaused = false
+            }
+        }
+    }
+}

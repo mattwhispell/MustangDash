@@ -1,0 +1,22 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+.kotlin/
+
+# Built APK (rebuild with ./gradlew assembleDebug)
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.pyc
+
+# New probe runs (curated logs live in tools/logs/)
+tools/ble_probe_*.txt
