@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.content.SharedPreferences
 import android.os.SystemClock
+import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.transport.BleTransport
 import com.mustangdash.obd.transport.ClassicTransport
 import com.mustangdash.obd.transport.ObdTransport
@@ -46,6 +47,12 @@ sealed class ConnState {
     data class Live(val adapter: String, val protocol: String) : ConnState()
     /** Link is up but the adapter never answered an ELM327 command (proprietary protocol?). */
     data class NotElm(val detail: String) : ConnState()
+    /**
+     * Adapter answers AT commands (ATZ, ATRV) but sends nothing at all back for OBD requests, even
+     * with the engine running. A real ELM327 always answers (data, NO DATA, SEARCHING...). This is
+     * what the Innova HT500 does: its ELM327 is only a facade over Innova's own protocol.
+     */
+    data class ObdIgnored(val adapter: String, val volts: Double) : ConnState()
     data class Failed(val reason: String) : ConnState()
 }
 
@@ -161,6 +168,55 @@ object ObdManager {
         prefs = appContext.getSharedPreferences("obd", Context.MODE_PRIVATE)
         _imperial.value = prefs.getBoolean("imperial", true)
         btAdapter = (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        registerBluetoothEventLogger()
+        LogStore.write("Bluetooth: enabled=${btAdapter?.isEnabled} BLE feature=$hasBle saved adapter=$savedAddress")
+    }
+
+    /** Many head units (e.g. MT8227L "alps" boards) have no usable BLE; only Classic SPP works there. */
+    private val hasBle: Boolean get() =
+        appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
+
+    /**
+     * Logs every Bluetooth link event on the head unit, not just ours. If the OBD link drops right
+     * when the phone connects for calls/music, this shows it.
+     */
+    private fun registerBluetoothEventLogger() {
+        val actions = listOf(
+            BluetoothDevice.ACTION_ACL_CONNECTED,
+            BluetoothDevice.ACTION_ACL_DISCONNECT_REQUESTED,
+            BluetoothDevice.ACTION_ACL_DISCONNECTED,
+            BluetoothDevice.ACTION_BOND_STATE_CHANGED,
+            BluetoothAdapter.ACTION_STATE_CHANGED,
+            BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
+            BluetoothAdapter.ACTION_DISCOVERY_STARTED,
+            BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
+            "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
+            // Head units are the car side of a phone link: hands-free client / A2DP sink / PBAP client.
+            "android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.avrcp-controller.profile.action.CONNECTION_STATE_CHANGED",
+            "android.bluetooth.pbapclient.profile.action.CONNECTION_STATE_CHANGED",
+        )
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                @Suppress("DEPRECATION")
+                val d: BluetoothDevice? = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                val who = d?.let { "${try { it.name } catch (_: SecurityException) { null } ?: "?"} (${it.address})" } ?: ""
+                val extras = i.extras?.keySet()?.filter { it != BluetoothDevice.EXTRA_DEVICE }
+                    ?.joinToString(" ") { k -> "${k.substringAfterLast('.')}=${i.extras?.get(k)}" }.orEmpty()
+                val msg = "BT event: ${i.action?.substringAfterLast('.')} $who $extras".trim()
+                // ACL drops are what we care about; show those in the Terminal too, the rest file-only.
+                if (i.action?.contains("ACL") == true || i.action?.contains("CONNECTION_STATE") == true) log(msg)
+                else LogStore.write(msg)
+            }
+        }
+        val f = IntentFilter().apply { actions.forEach { addAction(it) } }
+        try {
+            ContextCompat.registerReceiver(appContext, r, f, ContextCompat.RECEIVER_EXPORTED)
+        } catch (t: Throwable) {
+            LogStore.write("Could not register Bluetooth event logger: $t")
+        }
     }
 
     fun setImperial(v: Boolean) {
@@ -173,7 +229,11 @@ object ObdManager {
     fun log(msg: String) {
         val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         _log.update { (it + "$ts  $msg").takeLast(800) }
+        LogStore.write(msg)
     }
+
+    /** File-only: raw adapter bytes. */
+    private fun trace(msg: String) = LogStore.write(msg)
 
     fun clearLog() { _log.value = emptyList() }
 
@@ -273,6 +333,15 @@ object ObdManager {
         if (!a.isEnabled) { log("Bluetooth is off"); return }
         _scanning.value = true
         scanJob?.cancel()
+        if (!hasBle) {
+            log("This head unit has no Bluetooth LE; using classic discovery only")
+            scanJob = scope.launch {
+                startClassicDiscovery(a)
+                delay(durationMs)
+                stopScan()
+            }
+            return
+        }
         scanJob = scope.launch {
             val failed = CompletableDeferred<Int>()
             modernScanFailed = failed
@@ -395,9 +464,10 @@ object ObdManager {
         stopScan()
         sessionJob = scope.launch {
             val device = a.getRemoteDevice(address)
-            val order = when (device.type) {
-                BluetoothDevice.DEVICE_TYPE_LE -> listOf(true)
-                BluetoothDevice.DEVICE_TYPE_CLASSIC -> listOf(false)
+            val order = when {
+                !hasBle -> listOf(false)
+                device.type == BluetoothDevice.DEVICE_TYPE_LE -> listOf(true)
+                device.type == BluetoothDevice.DEVICE_TYPE_CLASSIC -> listOf(false)
                 else -> if (preferBle) listOf(true, false) else listOf(false, true)
             }
             var attempt = 0
@@ -463,11 +533,12 @@ object ObdManager {
      */
     private suspend fun runSession(t: ObdTransport): Boolean {
         var dropped = false
+        val e = Elm327(t, ::log, ::trace)
         t.onDisconnected = { reason ->
             dropped = true
             log("Link lost: $reason")
+            e.onLinkLost(reason)
         }
-        val e = Elm327(t, ::log)
         elm = e
         _state.value = ConnState.Connecting("Talking to adapter…")
 
@@ -493,13 +564,29 @@ object ObdManager {
         }
 
         // Wait for the car (ignition on).
+        var silentTries = 0
+        var explained = false
         while (!dropped) {
-            readAdapterVoltage(e)
-            _state.value = ConnState.Connecting("Searching for vehicle protocol…")
+            val volts = readAdapterVoltage(e)
+            if (_state.value !is ConnState.ObdIgnored) _state.value = ConnState.Connecting("Searching for vehicle protocol…")
             val ok = try { discoverVehicle(e) } catch (ex: TimeoutCancellationException) { false }
             if (ok) break
-            _state.value = ConnState.WaitingForCar(id)
-            delay(5_000)
+            // A real ELM327 always says *something* to 0100 (SEARCHING / NO DATA / UNABLE TO CONNECT).
+            // Total silence with the alternator charging means the adapter isn't really an ELM327.
+            if (e.lastRawHex.isBlank()) silentTries++ else silentTries = 0
+            if (silentTries >= 2 && volts != null && volts >= 13.0) {
+                _state.value = ConnState.ObdIgnored(id, volts)
+                if (!explained) {
+                    explained = true
+                    log("Adapter answered ATZ/ATRV but sent 0 bytes back to 0100 twice while the engine is running " +
+                        "(${volts}V). It is not a real ELM327: its OBD side only speaks Innova's private protocol. " +
+                        "Retrying every 30s; see the Probe tab.")
+                }
+                delay(30_000)
+            } else {
+                _state.value = ConnState.WaitingForCar(id)
+                delay(5_000)
+            }
         }
         if (dropped) return true
 
@@ -523,11 +610,14 @@ object ObdManager {
         return null
     }
 
-    private suspend fun readAdapterVoltage(e: Elm327) {
+    private suspend fun readAdapterVoltage(e: Elm327): Double? {
         try {
             val v = e.send("ATRV").firstOrNull()?.removeSuffix("V")?.toDoubleOrNull()
             if (v != null) putValue(Derived.ADAPTER_V, v)
-        } catch (_: TimeoutCancellationException) {}
+            return v
+        } catch (_: TimeoutCancellationException) {
+            return null
+        }
     }
 
     /** Sends 0100 (protocol auto-search), reads supported-PID bitmaps. */

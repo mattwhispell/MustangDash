@@ -15,6 +15,17 @@
 
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Log files and probe reports go to /sdcard/MustangDash so they're easy to find (Android 9 and below). -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Head-unit probe: list every installed app (Android 11+ hides them otherwise). -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Not grantable from the UI. If you have adb: adb shell pm grant com.mustangdash.obd android.permission.READ_LOGS
+         Then the probe can capture other apps' logs (e.g. the built-in CAN logger). -->
+    <uses-permission android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
+
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 

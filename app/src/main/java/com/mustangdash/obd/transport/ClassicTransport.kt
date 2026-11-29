@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothSocket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
 
@@ -39,18 +40,25 @@ class ClassicTransport(
         }
         socket = s
         log("SPP: connected")
+        val t0 = System.currentTimeMillis()
         thread(name = "spp-reader", isDaemon = true) {
             val buf = ByteArray(1024)
+            var total = 0L
+            var why = "remote closed the stream (read returned -1)"
             try {
                 val input = s.inputStream
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    if (n > 0) onData?.invoke(buf.copyOf(n))
+                    if (n > 0) { total += n; onData?.invoke(buf.copyOf(n)) }
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                why = "read failed: ${e.message ?: e.javaClass.simpleName}"
             }
-            if (!closedByUs) onDisconnected?.invoke("SPP link lost")
+            if (!closedByUs) {
+                val secs = (System.currentTimeMillis() - t0) / 1000.0
+                onDisconnected?.invoke("SPP link lost after %.1fs, %d bytes received; %s".format(Locale.US, secs, total, why))
+            }
         }
         Unit
     }

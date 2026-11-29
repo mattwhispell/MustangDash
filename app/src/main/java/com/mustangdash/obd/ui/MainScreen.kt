@@ -1,6 +1,8 @@
 package com.mustangdash.obd.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ private val TABS = listOf(
     Tab("Trip", Icons.Filled.Place),
     Tab("Connect", Icons.Filled.Settings),
     Tab("Terminal", Icons.Filled.Build),
+    Tab("Probe", Icons.Filled.Search),
 )
 
 @Composable
@@ -56,6 +60,8 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
 
     Row(Modifier.fillMaxSize().background(DashColors.Bg)) {
         NavigationRail(containerColor = DashColors.Panel, modifier = Modifier.fillMaxHeight()) {
+          // Scrollable so all tabs stay reachable on short 600px head-unit screens.
+          Column(Modifier.verticalScroll(rememberScrollState())) {
             TABS.forEachIndexed { i, t ->
                 NavigationRailItem(
                     selected = tab == i,
@@ -71,6 +77,7 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
                     ),
                 )
             }
+          }
         }
         Column(Modifier.fillMaxSize()) {
             StatusBar(state)
@@ -81,7 +88,8 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
                     2 -> CodesScreen()
                     3 -> TripScreen()
                     4 -> ConnectScreen(onRequestPermissions)
-                    else -> TerminalScreen()
+                    5 -> TerminalScreen()
+                    else -> ProbeScreen()
                 }
             }
         }
@@ -98,6 +106,7 @@ private fun StatusBar(state: ConnState) {
         is ConnState.WaitingForCar -> DashColors.Warn to "Adapter ready (${state.adapter}) — waiting for car, turn ignition ON"
         is ConnState.Live -> DashColors.Good to "${state.adapter} · ${state.protocol}"
         is ConnState.NotElm -> DashColors.Bad to "Adapter not ELM327-compatible — see Terminal tab"
+        is ConnState.ObdIgnored -> DashColors.Bad to "Adapter (${state.adapter}) ignores OBD requests at ${state.volts}V — not a real ELM327"
         is ConnState.Failed -> DashColors.Bad to state.reason
     }
     Row(

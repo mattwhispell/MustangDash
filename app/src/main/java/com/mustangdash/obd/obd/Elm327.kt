@@ -7,16 +7,23 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 
 /**
  * Request/response driver for ELM327-compatible adapters: send "CMD\r", collect bytes until the
  * '>' prompt. All access is serialized so the poller and the Terminal tab can share one link.
  */
-class Elm327(private val transport: ObdTransport, private val log: Logger) {
+class Elm327(
+    private val transport: ObdTransport,
+    private val log: Logger,
+    /** Receives every raw TX/RX chunk (hex + ASCII). Goes to the log file only, never the UI. */
+    private val trace: Logger = {},
+) {
 
     private val lock = Mutex()
     private val buffer = StringBuilder()
     private var pending: CompletableDeferred<String>? = null
+    @Volatile private var linkLost: String? = null
 
     /** Raw bytes seen since the last command, for adapters that never send a '>' prompt. */
     @Volatile var lastRawHex: String = ""
@@ -29,7 +36,15 @@ class Elm327(private val transport: ObdTransport, private val log: Logger) {
         transport.onData = { bytes -> onBytes(bytes) }
     }
 
+    /** Fails the in-flight command right away instead of waiting for its timeout. */
+    fun onLinkLost(reason: String) {
+        linkLost = reason
+        synchronized(buffer) { pending?.completeExceptionally(IOException("Link lost: $reason")) }
+    }
+
     private fun onBytes(bytes: ByteArray) {
+        trace("RX ${hex(bytes)}  |${printable(String(bytes, Charsets.ISO_8859_1))}|" +
+            if (pending == null) "  (unsolicited)" else "")
         synchronized(buffer) {
             lastRawHex += bytes.joinToString(" ") { "%02X".format(it) } + " "
             for (b in bytes) {
@@ -57,7 +72,10 @@ class Elm327(private val transport: ObdTransport, private val log: Logger) {
             lastRawHex = ""
             pending = d
         }
-        transport.write((cmd + "\r").toByteArray(Charsets.US_ASCII))
+        linkLost?.let { throw IOException("Link lost: $it") }
+        val out = (cmd + "\r").toByteArray(Charsets.US_ASCII)
+        trace("TX ${hex(out)}  |$cmd|")
+        transport.write(out)
         val raw = try {
             withTimeout(timeoutMs) { d.await() }
         } catch (e: TimeoutCancellationException) {
@@ -77,11 +95,13 @@ class Elm327(private val transport: ObdTransport, private val log: Logger) {
     /** Sends a raw string without waiting for a prompt (for probing non-ELM adapters). */
     suspend fun sendRaw(data: ByteArray) {
         synchronized(buffer) { lastRawHex = "" }
+        trace("TX ${hex(data)}  (raw)")
         transport.write(data)
     }
 
     companion object {
         fun printable(s: String) = s.map { if (it.code in 32..126) it else '·' }.joinToString("")
+        fun hex(b: ByteArray) = b.joinToString(" ") { "%02X".format(it) }
 
         private val ERRORS = listOf(
             "NO DATA", "ERROR", "UNABLE TO CONNECT", "CAN ERROR", "BUS INIT", "BUS BUSY",

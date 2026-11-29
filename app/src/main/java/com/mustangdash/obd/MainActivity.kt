@@ -11,21 +11,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.ui.DashTheme
 import com.mustangdash.obd.ui.MainScreen
 
 class MainActivity : ComponentActivity() {
 
-    private val requiredPermissions: Array<String> =
+    private val btPermissions: Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)   // required for BLE scans on Android 6-11
 
+    /** Optional: lets log files go to /sdcard/MustangDash instead of the hidden app folder. */
+    private val storagePermissions: Array<String> =
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P)
+            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE)
+        else emptyArray()
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-            if (result.values.all { it }) onPermissionsReady()
+            if (storagePermissions.any { result[it] == true }) LogStore.onStoragePermissionChanged()
+            if (btPermissions.all { granted(it) }) onPermissionsReady()
             else ObdManager.log("Bluetooth permissions denied — open the Connect tab to grant them")
         }
 
@@ -45,12 +53,12 @@ class MainActivity : ComponentActivity() {
         ensurePermissions()
     }
 
-    private fun hasPermissions() = requiredPermissions.all {
-        ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun granted(p: String) =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     fun ensurePermissions() {
-        if (hasPermissions()) onPermissionsReady() else permissionLauncher.launch(requiredPermissions)
+        val missing = (btPermissions + storagePermissions).filterNot { granted(it) }
+        if (missing.isEmpty()) onPermissionsReady() else permissionLauncher.launch(missing.toTypedArray())
     }
 
     @Suppress("MissingPermission")
