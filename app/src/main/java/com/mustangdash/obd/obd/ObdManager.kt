@@ -1236,7 +1236,14 @@ object ObdManager {
         }
     }
 
+    /** When each value last arrived (elapsedRealtime), so stale readings can be told apart. */
+    private val valueAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** How long ago [key] last arrived, or null if it never did. */
+    fun valueAgeMs(key: String): Long? = valueAt[key]?.let { SystemClock.elapsedRealtime() - it }
+
     private fun putValue(key: String, v: Double) {
+        valueAt[key] = SystemClock.elapsedRealtime()
         _values.update { it + (key to v) }
         if (key == "speed") Motion.onObdSpeed(v)
     }

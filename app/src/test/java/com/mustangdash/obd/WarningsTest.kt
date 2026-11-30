@@ -1,5 +1,6 @@
 package com.mustangdash.obd
 
+import com.mustangdash.obd.obd.ObdManager.Derived
 import com.mustangdash.obd.obd.TireState
 import com.mustangdash.obd.warn.WarnSettings
 import com.mustangdash.obd.warn.Warning
@@ -49,5 +50,17 @@ class WarningsTest {
         assertTrue(d.update(10_000, emptyList()).isEmpty())
         // Tire / check-engine come from one-off reads: shown at once.
         assertEquals(1, d.update(11_000, listOf(Warning("tire", "Tire pressure low", "LF 25 psi", false))).size)
+    }
+
+    /** Engine off with the head unit still on: the last RPM is stale, so a resting 12.2 V battery is not "Not charging". */
+    @Test fun staleRpmIsNotRunning() {
+        val s = WarnSettings()
+        val v = mapOf("rpm" to 700.0, Derived.ADAPTER_V to 12.2, "coolant" to 120.0)
+        assertTrue("volt_low" in WarningRules.evaluate(v, null, null, s, true) { 1_000L }.map { it.id })
+        val stale = WarningRules.evaluate(v, null, null, s, true) { k -> if (k == "rpm") 60_000L else 1_000L }.map { it.id }
+        assertTrue("volt_low" !in stale)
+        assertTrue("coolant" in stale)   // a recent coolant reading still counts
+        // A coolant reading from 10 minutes ago doesn't.
+        assertTrue(WarningRules.evaluate(v, null, null, s, true) { 600_000L }.none { it.id == "coolant" })
     }
 }

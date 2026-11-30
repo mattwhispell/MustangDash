@@ -49,3 +49,7 @@
   overdue. Build + tests green. Untested on the car (needs the adapter).
 - 00:03 0-60/¼-mile run now ends on a lift (5 mph below its peak) like the rolling run; it used to stay
   "running" (holding the stream list, skipping tire reads) up to 40 s after every ordinary pull-away. Test added. Green.
+- 00:04 Warnings false alarm fixed: values are never cleared, so with the engine off (head unit still on) the
+  last RPM kept "running" true and a resting ~12.2 V battery would raise a critical "Not charging" + chime.
+  ObdManager.valueAgeMs (per-key arrival time); WarningRules ignores RPM older than 10 s and other values older than
+  6 min. WarningsTest.staleRpmIsNotRunning. Green.

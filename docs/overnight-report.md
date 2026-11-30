@@ -17,6 +17,10 @@ This report is updated through the day (you asked for work to continue past 3:40
   couldn't fire. Now it streams the short list for 60 s, then one normal 15 s window, and repeats. It never swaps
   during a run, nor while you're stopped/creeping and armed (for up to 3 extra minutes), and it skips the 15 s
   tire read at stops while the page is open (unless it's 10 min overdue).
+- **Fixed a false "Not charging" alarm:** after the engine stops with the head unit still on, the app kept the last
+  RPM, thought the engine was running, and the resting battery (~12.2 V) would have raised a critical warning and
+  chime. Now RPM must be under 10 s old to count, and any reading older than 6 minutes is ignored by the warnings.
+- 0-60 timing now ends when you lift (like the 5-60), instead of staying "running" 40 s after every pull-away.
 - Removed the dead "repeated RPM/speed" code (no behaviour change).
 - Checked Trip and Tools → Drives at 800x480: both fit.
 

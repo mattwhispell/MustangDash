@@ -43,8 +43,16 @@ data class Warning(val id: String, val title: String, val detail: String, val cr
 object WarningRules {
     fun cToF(c: Double) = c * 9 / 5 + 32
 
-    fun evaluate(v: Map<String, Double>, tires: TireState?, milOn: Boolean?, s: WarnSettings, imperial: Boolean): List<Warning> {
+    /** "Engine running" needs an RPM reading this fresh; the last one stays in the map after the engine stops. */
+    const val RPM_MAX_AGE_MS = 10_000L
+    /** Other readings older than this are ignored (trans temp is read every 5 min, slow PIDs rotate every ~2 min). */
+    const val VALUE_MAX_AGE_MS = 6 * 60_000L
+
+    /** [ageMs] gives how old each reading is (null: unknown, treated as fresh). */
+    fun evaluate(all: Map<String, Double>, tires: TireState?, milOn: Boolean?, s: WarnSettings, imperial: Boolean,
+                 ageMs: (String) -> Long? = { null }): List<Warning> {
         if (!s.enabled) return emptyList()
+        val v = all.filterKeys { k -> (ageMs(k) ?: 0L) <= if (k == "rpm") RPM_MAX_AGE_MS else VALUE_MAX_AGE_MS }
         fun temp(c: Double) = if (imperial) "%.0f°F".format(cToF(c)) else "%.0f°C".format(c)
         val out = mutableListOf<Warning>()
         v["coolant"]?.let { c -> if (cToF(c) >= s.coolantF) out += Warning("coolant", "Engine hot", "Coolant ${temp(c)}", critical = true) }
@@ -155,7 +163,7 @@ object Warnings {
     private fun tick(now: Long) {
         val s = _settings.value
         val raw = WarningRules.evaluate(ObdManager.values.value, ObdManager.tires.value, ObdManager.diag.value.milOn,
-            s, ObdManager.imperial.value)
+            s, ObdManager.imperial.value, ObdManager::valueAgeMs)
         val shown = debouncer.update(now, raw).filter { (snoozedUntil[it.id] ?: 0L) < now }
         _active.value = shown
         val ids = shown.map { it.id }.toSet()
