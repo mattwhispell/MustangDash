@@ -31,6 +31,8 @@ import com.mustangdash.obd.obd.ConnState
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.obd.ObdManager.Derived
 import com.mustangdash.obd.probe.CarBus
+import com.mustangdash.obd.trip.TripBook
+import com.mustangdash.obd.trip.TripLog
 
 /** A tile for one OBD value, with its label, unit, range bar and warning color from [Units.metric]. */
 @Composable
@@ -77,6 +79,12 @@ fun DriveScreen() {
         .filterNot { it == Derived.ADAPTER_V && values.containsKey("ecuvolt") }
         .take(6)
         .ifEmpty { listOf("coolant", "ford_tft", "ecuvolt", "fuellevel", Derived.ECONOMY, "iat") }
+    // Range to empty in the fuel tile's label, same numbers as the Trip page's Range card.
+    val drive by TripLog.drive.collectAsState()
+    val fill by TripLog.fill.collectAsState()
+    val history by TripLog.history.collectAsState()
+    val rangeKm = TripBook.rangeKm(values["fuellevel"], fill, drive, history)
+    val fuelLabel = rangeKm?.let { "Fuel · %.0f %s".format(Units.dist(it, imperial), if (imperial) "mi" else "km") }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = 10.dp
@@ -92,7 +100,9 @@ fun DriveScreen() {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 keys.chunked(2).forEach { row ->
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        row.forEach { k -> MetricTile(k, values, imperial, Modifier.weight(1f).fillMaxHeight()) }
+                        row.forEach { k ->
+                            MetricTile(k, values, imperial, Modifier.weight(1f).fillMaxHeight(), label = if (k == "fuellevel") fuelLabel else null)
+                        }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
