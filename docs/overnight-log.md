@@ -81,3 +81,7 @@
 - 01:05 Range (distance to empty) card on the Trip page: fuel level (PID 2F) × 16 gal tank ÷ the car's own economy (fill-up trip once 40+ km, else saved drives totalling 60+ km); uses the calibrated fuel estimate; bar turns red under 12%. TripBook.rangeKm + test. Emulator 1024x600 and 800x480 fit (demo: 339 mi). Green (62 tests). Untested on the car: the PCM's fuel % may not be linear near empty.
 - 01:20 Best 0-60 / 5-60 now saved across restarts (quick boot force-stops the app at every power-off, which wiped them). Every finished run (0-60, 5-60, 60-0, ¼ mile) is written to the session log. Performance → Reset: second tap within 4 s ('Clear bests too?') clears the saved bests. Emulator 1024x600 + 800x480 checked. Green.
 - 01:27 Rolling wrap-up #5: report (session 3 section, checklist 10-12, freeze-frame + tank-size decisions), README, HANDOFF; build + 62 tests green; pushed; APK to E:.
+- 01:28 End of session 3, lock released. Ideas for the next session: (1) climate decode once a recording with
+  climate presses exists (still blocked; then make winter mode skip front defrost when it's already on);
+  (2) Drive page: optionally show range under the fuel tile; (3) a unit test that replays a real drive through
+  Motion with saved bests (prefs mock) to guard noteRuns; (4) keep the report current.
