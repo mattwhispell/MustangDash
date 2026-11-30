@@ -76,3 +76,5 @@
   Ideas for the next session: (1) climate decode once a recording with climate presses exists (backlog 1, still
   blocked); (2) the next car logs: check Performance focus rate (log 'Stream window' lines), cold-boot recording,
   5-60; (3) code health: split ObdManager's Innova stream loop into its own file (no behaviour change).
+- 00:46 Session 3 (pick-up 00:45) start. Lock taken.
+- 00:58 Code health: stream loop's scheduling rules (list choice, window length, hold, service-read timing) moved from ObdManager.innovaStreamLoop into obd/StreamPlan.kt as pure functions, same behaviour. StreamPlanTest (7 cases). Build + 61 tests green.

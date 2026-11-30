@@ -804,11 +804,6 @@ object ObdManager {
      */
     private val STREAM_MODES = listOf(StreamMode(50), StreamMode(100))
 
-    /** The short list for [performanceFocus]. */
-    private val PERF_PIDS = listOf(0x0C, 0x0D, 0x11, 0x10)
-
-    private val defaultInnovaPids = listOf(0x0C, 0x0D, 0x11, 0x04, 0x10, 0x05, 0x0F, 0x2F, 0x46, 0x33)
-
     private suspend fun runInnovaSession(d: InnovaDriver, fw: List<String>, kind: String, isDropped: () -> Boolean): Boolean {
         elm = null
         innova = d
@@ -824,7 +819,7 @@ object ObdManager {
             val nums = d.supportedPids()
             if (nums == null) log("Adapter sent no supported-PID list; using a default set")
             else log("Car supports mode 01 PIDs: " + nums.sorted().joinToString(" ") { "%02X".format(it) })
-            val have = (nums ?: defaultInnovaPids).toSet()
+            val have = (nums ?: StreamPlan.DEFAULT_PIDS).toSet()
             _supported.value = Pids.standard.filter { it.mode == 0x01 && it.pidBytes == 1 && it.pidNumber in have }
             _state.value = ConnState.Live(id, "Innova protocol over $kind")
             return innovaStreamLoop(d, id, isDropped)
@@ -878,17 +873,15 @@ object ObdManager {
                 // Performance focus alternates a 60 s short-list window with one normal 15 s window, so coolant,
                 // trans and voltage (and their warnings) keep updating while the Performance page stays open.
                 if (!performanceFocus) focusRound = 0
-                val focus = performanceFocus && focusRound % 2 == 0
-                val extra = List(minOf(3, slow.size)) { slow[(slowIdx + it) % slow.size] }
-                val list = (if (focus) PERF_PIDS.filter { it in byNum } else fast + extra)
-                    .ifEmpty { defaultInnovaPids.take(5) }
+                val focus = StreamPlan.focusWindow(performanceFocus, focusRound)
+                val list = StreamPlan.list(focus, fast, slow, slowIdx, byNum.keys)
                 val started = innovaOps.withLock { d.startStream(list, mode.intervalMs) }
                 if (started == null && modeIdx < STREAM_MODES.lastIndex) {
                     modeIdx++
                     log("Stream mode rejected; falling back to ${STREAM_MODES[modeIdx]}")
                     continue
                 }
-                if (!focus) slowIdx += 3
+                if (!focus) slowIdx += StreamPlan.SLOW_PER_WINDOW
                 if (started != true) {
                     if (++startFailures >= 3) {
                         log("Adapter won't start streaming; re-linking to the car")
@@ -905,16 +898,12 @@ object ObdManager {
                 lastFrame.set(windowStart)
                 val framesAtStart = totalFrames.get()
                 // Long windows: each list swap costs ~1 s with no data.
-                val windowEnd = windowStart + when {
-                    slow.isEmpty() -> Long.MAX_VALUE / 2
-                    focus -> 60_000L
-                    else -> 15_000L
-                }
+                val windowEnd = windowStart + StreamPlan.windowMs(focus, slow.isNotEmpty())
                 var carGone = false
                 var downgraded = false
                 // During a timed run, keep the current list (a swap costs ~1 s of data). In focus, also while armed,
                 // for up to 3 more minutes (a long idle with the page open still gets coolant/trans updates).
-                fun hold(now: Long) = now < windowEnd || Motion.runActive || (focus && Motion.launchArmed && now < windowEnd + 180_000)
+                fun hold(now: Long) = StreamPlan.hold(now, windowEnd, Motion.runActive, focus, Motion.launchArmed)
                 while (!isDropped() && !innovaRestart && hold(SystemClock.elapsedRealtime())) {
                     delay(250)
                     val now = SystemClock.elapsedRealtime()
@@ -944,13 +933,9 @@ object ObdManager {
                 innovaOps.withLock {
                     d.stopStream()
                     if (cycle % 6 == 0) d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it) }
-                    // Tire/trans reads pause live data ~15 s: do them while stopped (or once 10 min overdue), never mid-run.
-                    val nowT = SystemClock.elapsedRealtime()
-                    val stopped = (_values.value["speed"] ?: 0.0) < 3
-                    // With the Performance page open, a stop is likely a launch about to happen: only when 10 min overdue.
-                    val stoppedOk = stopped && !performanceFocus
-                    if (!carGone && !Motion.runActive &&
-                        (serviceRequested || (nowT >= nextServiceAt && (stoppedOk || nowT >= nextServiceAt + 10 * 60_000)))) readServiceChecks(d)
+                    // Tire/trans reads pause live data ~15 s: while stopped (or once 10 min overdue), never mid-run.
+                    if (StreamPlan.serviceNow(SystemClock.elapsedRealtime(), nextServiceAt, serviceRequested, carGone,
+                            Motion.runActive, _values.value["speed"], performanceFocus)) readServiceChecks(d)
                 }
                 if (performanceFocus && !innovaRestart) focusRound++
                 cycle++
