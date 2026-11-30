@@ -468,10 +468,12 @@ object Motion {
 
     /**
      * When the car started moving, from the first two moving samples ([t1], [v1]) and ([t2], [v2]) assuming steady
-     * acceleration, kept within [stop]..[t1]. Null when they don't show acceleration.
+     * acceleration (m/s), kept within [stop]..[t1]. Null when they don't show acceleration, or when the first
+     * reading is under 3 km/h: the PCM reports whole km/h, so 1-2 km/h says too little (gentle pull-aways in the
+     * car logs); a hard launch is well past that by its first reading.
      */
     internal fun refineLaunch(stop: Long, t1: Long, v1: Double, t2: Long, v2: Double): Long? {
-        if (t2 <= t1 || v2 <= v1 || v1 <= 0) return null
+        if (t2 <= t1 || v2 <= v1 || v1 < 3 / 3.6) return null
         val est = t1 - v1 * (t2 - t1) / (v2 - v1)
         return est.toLong().coerceIn(stop, t1)
     }
