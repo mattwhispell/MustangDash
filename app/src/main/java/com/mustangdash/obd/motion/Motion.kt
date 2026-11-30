@@ -33,6 +33,8 @@ data class Timers(
     val quarterTrapMph: Double? = null,
     /** Live text while a run is in progress, e.g. "0-60 · 3.4 s". */
     val running: String? = null,
+    /** True while standing still: the next pull-away is timed. */
+    val armed: Boolean = false,
 )
 
 data class MotionState(
@@ -391,6 +393,7 @@ object Motion {
             }
             if (brakeFrom60At != null && (mph > 62 || now - brakeFrom60At!! > 15_000)) brakeFrom60At = null
         }
+        t = t.copy(armed = stoppedAt != null && launchAt == null)
         _state.update { it.copy(timers = t) }
     }
 

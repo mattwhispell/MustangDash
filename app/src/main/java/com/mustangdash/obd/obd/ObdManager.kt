@@ -182,6 +182,19 @@ object ObdManager {
     private val innovaOps = Mutex()
     /** Set after a one-shot read stopped the stream, so the stream loop restarts it. */
     @Volatile private var innovaRestart = false
+
+    /**
+     * Performance focus (the Performance page is open): stream only RPM, speed, throttle and MAF, with no
+     * list swaps or tire reads, so speed updates ~2× as often and a launch is never cut by a data gap.
+     */
+    @Volatile var performanceFocus = false
+        private set
+
+    fun setPerformanceFocus(on: Boolean) {
+        if (performanceFocus == on) return
+        performanceFocus = on
+        if (innova != null) { innovaRestart = true; log(if (on) "Performance focus: streaming RPM/speed/throttle/MAF only" else "Performance focus off") }
+    }
     private var sessionJob: Job? = null
     private var isCan = false
     private var useResponseCountSuffix = true
@@ -792,8 +805,15 @@ object ObdManager {
         override fun toString() = "$intervalMs ms" + if (repeatFast) " with repeated RPM/speed" else ""
     }
 
-    /** RepairSolutions2 used 100 ms and no repeats; the faster ones are untested guesses with fallback. */
-    private val STREAM_MODES = listOf(StreamMode(50, true), StreamMode(50, false), StreamMode(100, false))
+    /**
+     * RepairSolutions2 used 100 ms. 50 ms gives ~10 values/s on the car. Repeating RPM/speed in the list does
+     * nothing: the adapter drops duplicates (every PID came equally often in the 2026-11-29 drives), so a PID
+     * updates once per list cycle (~95 ms per entry) and the way to faster speed is a shorter list.
+     */
+    private val STREAM_MODES = listOf(StreamMode(50, false), StreamMode(100, false))
+
+    /** The short list for [performanceFocus]. */
+    private val PERF_PIDS = listOf(0x0C, 0x0D, 0x11, 0x10)
 
     private val defaultInnovaPids = listOf(0x0C, 0x0D, 0x11, 0x04, 0x10, 0x05, 0x0F, 0x2F, 0x46, 0x33)
 
@@ -862,8 +882,10 @@ object ObdManager {
         try {
             while (!isDropped()) {
                 val mode = STREAM_MODES[modeIdx]
+                val focus = performanceFocus
                 val extra = List(minOf(3, slow.size)) { slow[(slowIdx + it) % slow.size] }
-                val list = (if (mode.repeatFast) InnovaProtocol.interleaveFast(fast, extra) else fast + extra)
+                val list = (if (focus) PERF_PIDS.filter { it in byNum }
+                    else if (mode.repeatFast) InnovaProtocol.interleaveFast(fast, extra) else fast + extra)
                     .ifEmpty { defaultInnovaPids.take(5) }
                 val started = innovaOps.withLock { d.startStream(list, mode.intervalMs) }
                 if (started == null && modeIdx < STREAM_MODES.lastIndex) {
@@ -871,7 +893,7 @@ object ObdManager {
                     log("Stream mode rejected; falling back to ${STREAM_MODES[modeIdx]}")
                     continue
                 }
-                slowIdx += 3
+                if (!focus) slowIdx += 3
                 if (started != true) {
                     if (++startFailures >= 3) {
                         log("Adapter won't start streaming; re-linking to the car")
@@ -888,7 +910,7 @@ object ObdManager {
                 lastFrame.set(windowStart)
                 val framesAtStart = totalFrames.get()
                 // Long windows: each list swap costs ~1 s with no data.
-                val windowEnd = windowStart + if (slow.isEmpty()) Long.MAX_VALUE / 2 else 15_000
+                val windowEnd = windowStart + if (slow.isEmpty() || focus) Long.MAX_VALUE / 2 else 15_000
                 var carGone = false
                 var downgraded = false
                 // During a timed run, keep the current list (a swap costs ~1 s of data).

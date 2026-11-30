@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -108,6 +109,11 @@ fun PerformanceScreen() {
     val rpm = values["rpm"]
     val hp = estHp(values["maf"])
     val tq = if (hp != null && rpm != null && rpm > 900) hp * 5252 / rpm else null
+    // While this page is open the adapter streams only what the timers and G-meter need.
+    DisposableEffect(Unit) {
+        ObdManager.setPerformanceFocus(true)
+        onDispose { ObdManager.setPerformanceFocus(false) }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = 10.dp
@@ -151,6 +157,15 @@ fun PerformanceScreen() {
                 StatBlock("60-0 mph", t.sixtyTo0?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxWidth())
                 StatBlock("¼ mile", t.quarterEt?.let { "%.2f".format(it) } ?: "--",
                     t.quarterTrapMph?.let { "@%.0f".format(it) } ?: "s", Modifier.weight(1f).fillMaxWidth())
+                val hint = when {
+                    t.running != null -> t.running
+                    t.armed -> "Armed: timing the next launch"
+                    values["speed"] == null -> "Waiting for speed"
+                    else -> "Stop fully to arm"
+                }
+                Text(hint, fontSize = 12.sp, maxLines = 1,
+                    color = if (t.armed || t.running != null) DashColors.Accent else DashColors.Faint,
+                    modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { Motion.resetPeaks() }, Modifier.fillMaxWidth().height(36.dp)) { Text("Reset", fontSize = 13.sp) }
             }
         }
