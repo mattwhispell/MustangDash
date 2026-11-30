@@ -6,6 +6,18 @@ This report is updated through the day (you asked for work to continue past 3:40
 
 ## Status as of 03:00 (session 5)
 
+- **Coolant updates every ~30 s instead of every ~3 min.** Your logs showed the coolant reading arriving only every
+  2½-3 minutes (it was one of ~30 "slow" readings taking turns), and with the Performance page open it could be
+  13+ minutes old, so the "Engine hot" warning could miss it. Now coolant and battery voltage take turns in one slot
+  of every 15 s window; the other slow readings (intake air, fuel level, etc.) come round every ~4 min instead of ~3.
+  The list is the same length, so RPM and speed update as fast as before. **Untested on the car.**
+- **Shorter freeze on the highway:** the tire/trans read pauses the live data. At a stop that's fine, but once
+  it's 10 min overdue it runs while driving, and your logs show it taking 16-31 s (the gauges freeze that long).
+  While moving it now reads only the trans temp and the check-engine light (~3-12 s); the tires wait for the next
+  stop. **Untested on the car.**
+- **"Transmission hot" no longer goes blind on long drives:** trans temp only comes from that read (up to ~15 min
+  apart while moving), but the warnings ignored anything over 6 min old. While the engine runs, trans temp now
+  counts for 16 min; fuel level for the fuel-low warning for 30 min.
 - **Nothing lost at power-off:** when the head unit announces it's shutting down, the app now saves the trip
   totals and writes out the last rows of the drive recording *before* it copies the logs to the USB stick. Before,
   the trip file was saved every 30 s and the drive file every 5 s, so the end of each drive could go missing.
@@ -154,7 +166,10 @@ This report is updated through the day (you asked for work to continue past 3:40
 12. Let the tank run under 10% (or set Setup → Fuel below to 25% when you're near a quarter tank): a "Fuel low"
     banner with the miles left should show, and the Drive page fuel tile should show the range.
 13. With front defrost already on, start the car with winter mode on: does it switch defrost off? (see above)
-14. Turn the car off at the end of a drive, then check the USB stick: the newest `drives/` CSV should run right up
+14. Look at the session log after a drive: "Stream window" lines (logged for the first few) should alternate 05 and
+    42 in their lists at about the same values/s as before (~10/s); on a long highway stretch there should be a
+    "Trans check while moving" line with a short time.
+15. Turn the car off at the end of a drive, then check the USB stick: the newest `drives/` CSV should run right up
     to the moment you switched off, and the session log should end with "Head unit powering down".
 
 ## Needs your decision

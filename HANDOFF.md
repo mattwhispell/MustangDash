@@ -40,6 +40,9 @@
    gear drops the held gear when rpm/km/h jumps well above it.
    Session 5: power-off broadcast saves trips (`TripLog.saveNow`) and flushes the drive CSV (`DriveRecorder.flushNow`)
    before the USB copy; quick-boot receivers registered exported; Trip tab says "Last drive" for a stale drive; PidDecodeTest.
+   Coolant/voltage take turns in one slow slot every window (`StreamPlan.PRIORITY_SLOW`; coolant was ~3 min apart);
+   the overdue service read while moving reads trans + MIL only (`StreamPlan.serviceReadsTires`); warnings accept trans
+   temp 16 min old while running, fuel level 30 min.
    Replay car logs: `tools/log_extract.py` → CSVs, then `MUSTANGDASH_REPLAY_DIR=<dir> ./gradlew testDebugUnitTest --tests '*DriveReplayTest*'`.
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
    Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.
