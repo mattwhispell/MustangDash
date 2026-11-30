@@ -22,3 +22,4 @@
 - 23:12 Backlog 6 done: TripLog (drive / fill-up / trip A / last 20 drives, saved), new Trip page with tabs + Recent drives. TripBookTest. Emulator 1024x600 checked.
 - 23:14 Backlog 7 done: DriveRecorder (drives/drive_<time>.csv, 4 Hz, default on) + Tools → Drives tab. Test + emulator screenshot.
 - 23:14 Rolling wrap-up #1: report, README, HANDOFF; build+tests green; APK copied to E:\app-debug.apk; pushed.
+- 23:16 Root cause of the missing 22:00 recording: cold-boot storage not ready → LogStore + McuTap file opens failed silently. Both now buffer+retry; McuTap retries dynavinos for 2 min. App launches clean on emulator.

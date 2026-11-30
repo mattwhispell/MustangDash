@@ -80,3 +80,22 @@ class ModuleScanTest {
         assertEquals("02 00 00 00 11 00 00", hex(got[1].payload))
     }
 }
+
+/** Gear estimate on the real 2026-11-29 20:54 full-throttle pull and lift-off (rpm, km/h pairs as streamed). */
+class GearRealDriveTest {
+    private val pull = listOf(
+        3057 to 32, 4109 to 44, 5171 to 57, 6108 to 68, 5479 to 76, 4372 to 83, 4672 to 91, 4873 to 99, 5245 to 106,
+        5603 to 114, 5961 to 121, 6317 to 127, 5552 to 131, 4164 to 129, 3057 to 128, 2490 to 127, 1790 to 124,
+        1772 to 123, 1765 to 120, 1731 to 118, 1527 to 105, 1480 to 103, 1443 to 100, 1412 to 98, 1383 to 96,
+        1358 to 94, 1333 to 93, 1310 to 91, 1291 to 90, 1272 to 89, 1255 to 87, 1237 to 86, 1217 to 84,
+    )
+
+    @Test fun shiftsOneThroughSix() {
+        val g = GearEstimator()
+        val shown = mutableListOf<Int>()
+        for ((rpm, kmh) in pull) repeat(3) {   // the app asks every 250 ms; a new pair comes every ~0.76 s
+            g.update(rpm.toDouble(), kmh.toDouble())?.let { if (shown.lastOrNull() != it) shown += it }
+        }
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), shown)
+    }
+}
