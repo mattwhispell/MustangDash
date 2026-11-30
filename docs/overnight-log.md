@@ -38,7 +38,7 @@
 - 23:56 Removed dead repeat-PID code (StreamMode.repeatFast, InnovaProtocol.interleaveFast; its test now just checks pidList encoding). No behaviour change.
 - 23:58 Rolling 5-60 mph timer (Motion.rolling: armed under 5 mph, timed from the 5 mph crossing to 60, cancelled by a 5 mph lift, a >2 s data gap or >30 s). Performance → Runs shows 0-30 | 5-60 roll and Best 0-60 | Best 5-60. Tests: synthetic 5.5 s run, lift cancels, the real 20:54 pull (3 s gap) gives none. Emulator 1024x600 and 800x480 fit.
 - 23:59 800x480/160 checked: Performance, Trip, Tools → Drives all fit (session 1's idea 1 done).
-- 00:06 Replayed all 4 driving logs through the new timer: no 5-60 anywhere (the only hard pull has a 3 s gap), as expected.
-- 00:08 Rolling run keeps the stream list steady (Motion.runActive includes it), live "5-60 · x s" text, and an
+- 23:59 Replayed all 4 driving logs through the new timer: no 5-60 anywhere (the only hard pull has a 3 s gap), as expected.
+- 00:00 Rolling run keeps the stream list steady (Motion.runActive includes it), live "5-60 · x s" text, and an
   "Armed: rolling 5-60" hint while creeping under 5 mph. Tests extended; build + tests green.
-- 00:11 Rolling wrap-up #3: report/README/HANDOFF updated, build + tests green, pushed, APK to E:.
+- 00:02 Rolling wrap-up #3: report/README/HANDOFF updated, build + tests green, pushed, APK to E:.

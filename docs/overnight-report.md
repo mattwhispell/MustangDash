@@ -4,7 +4,7 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
-## Status as of 00:10 (second checkpoint)
+## Status as of 00:02 (second checkpoint)
 
 - **Rolling 5-60 mph timer** on the Performance page (most of your launches are rolling, so 0-60 never fired).
   It arms whenever you're under 5 mph without a full stop ("Armed: rolling 5-60"), times from the moment speed
