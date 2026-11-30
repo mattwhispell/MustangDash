@@ -862,6 +862,7 @@ object ObdManager {
         log("Live streaming started: ${fast.size} fast PIDs + rotating ${slow.size} slow ones")
         nextServiceAt = SystemClock.elapsedRealtime() + 20_000
         var slowIdx = 0
+        var focusRound = 0
         var cycle = 0
         var startFailures = 0
         var rateT0 = SystemClock.elapsedRealtime()
@@ -872,7 +873,10 @@ object ObdManager {
         try {
             while (!isDropped()) {
                 val mode = STREAM_MODES[modeIdx]
-                val focus = performanceFocus
+                // Performance focus alternates a 60 s short-list window with one normal 15 s window, so coolant,
+                // trans and voltage (and their warnings) keep updating while the Performance page stays open.
+                if (!performanceFocus) focusRound = 0
+                val focus = performanceFocus && focusRound % 2 == 0
                 val extra = List(minOf(3, slow.size)) { slow[(slowIdx + it) % slow.size] }
                 val list = (if (focus) PERF_PIDS.filter { it in byNum } else fast + extra)
                     .ifEmpty { defaultInnovaPids.take(5) }
@@ -899,11 +903,17 @@ object ObdManager {
                 lastFrame.set(windowStart)
                 val framesAtStart = totalFrames.get()
                 // Long windows: each list swap costs ~1 s with no data.
-                val windowEnd = windowStart + if (slow.isEmpty() || focus) Long.MAX_VALUE / 2 else 15_000
+                val windowEnd = windowStart + when {
+                    slow.isEmpty() -> Long.MAX_VALUE / 2
+                    focus -> 60_000L
+                    else -> 15_000L
+                }
                 var carGone = false
                 var downgraded = false
-                // During a timed run, keep the current list (a swap costs ~1 s of data).
-                while (!isDropped() && !innovaRestart && (SystemClock.elapsedRealtime() < windowEnd || Motion.runActive)) {
+                // During a timed run, keep the current list (a swap costs ~1 s of data). In focus, also while armed,
+                // for up to 3 more minutes (a long idle with the page open still gets coolant/trans updates).
+                fun hold(now: Long) = now < windowEnd || Motion.runActive || (focus && Motion.launchArmed && now < windowEnd + 180_000)
+                while (!isDropped() && !innovaRestart && hold(SystemClock.elapsedRealtime())) {
                     delay(250)
                     val now = SystemClock.elapsedRealtime()
                     val dt = (now - lastTripT) / 1000.0
@@ -935,9 +945,12 @@ object ObdManager {
                     // Tire/trans reads pause live data ~15 s: do them while stopped (or once 10 min overdue), never mid-run.
                     val nowT = SystemClock.elapsedRealtime()
                     val stopped = (_values.value["speed"] ?: 0.0) < 3
+                    // With the Performance page open, a stop is likely a launch about to happen: only when 10 min overdue.
+                    val stoppedOk = stopped && !performanceFocus
                     if (!carGone && !Motion.runActive &&
-                        (serviceRequested || (nowT >= nextServiceAt && (stopped || nowT >= nextServiceAt + 10 * 60_000)))) readServiceChecks(d)
+                        (serviceRequested || (nowT >= nextServiceAt && (stoppedOk || nowT >= nextServiceAt + 10 * 60_000)))) readServiceChecks(d)
                 }
+                if (performanceFocus && !innovaRestart) focusRound++
                 cycle++
                 if (carGone) {
                     log("No live data for 8 s (ignition off?)")

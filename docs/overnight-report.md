@@ -12,6 +12,11 @@ This report is updated through the day (you asked for work to continue past 3:40
   2 s cancels it. The Runs card now shows 0-30 | 5-60 roll, 0-60, Best 0-60 | Best 5-60, 60-0, ¼ mile; it fits at
   1024x600 and 800x480. During a run the adapter's list isn't swapped, so no 1.2 s gap cuts it.
   Replaying all four of your driving logs gives no 5-60: the one hard pull (20:54) had a 3 s gap at the start.
+- **Fixed a gap in Performance focus** (from earlier tonight): with the Performance page open, the short RPM/speed
+  list ran forever, so coolant, trans temp and voltage froze and their warnings (and the tire/check-engine reads)
+  couldn't fire. Now it streams the short list for 60 s, then one normal 15 s window, and repeats. It never swaps
+  during a run, nor while you're stopped/creeping and armed (for up to 3 extra minutes), and it skips the 15 s
+  tire read at stops while the page is open (unless it's 10 min overdue).
 - Removed the dead "repeated RPM/speed" code (no behaviour change).
 - Checked Trip and Tools → Drives at 800x480: both fit.
 

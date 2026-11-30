@@ -42,3 +42,8 @@
 - 00:00 Rolling run keeps the stream list steady (Motion.runActive includes it), live "5-60 · x s" text, and an
   "Armed: rolling 5-60" hint while creeping under 5 mph. Tests extended; build + tests green.
 - 00:02 Rolling wrap-up #3: report/README/HANDOFF updated, build + tests green, pushed, APK to E:.
+- 00:03 Reviewed session 1's cold-boot (LogStore/McuTap buffering) and connect-loop changes: no bugs found.
+  Found: Performance focus never ended its stream window, so coolant/trans/volts froze (warnings blind) and service
+  reads never ran while the page was open. ObdManager: focus alternates 60 s short list / 15 s normal window; holds
+  during runs and while armed (≤3 min extra, Motion.launchArmed); no stop-time tire reads while focused unless 10 min
+  overdue. Build + tests green. Untested on the car (needs the adapter).

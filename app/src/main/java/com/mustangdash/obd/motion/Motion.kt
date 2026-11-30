@@ -340,6 +340,9 @@ object Motion {
     /** True during a 0-60 / quarter-mile / rolling 5-60 run or a stop from 60, so the app can avoid pausing the data. */
     val runActive: Boolean get() = launchAt != null || brakeFrom60At != null || rollAt != null
 
+    /** Standing still or creeping under 5 mph, ready to time the next pull (0-60 or rolling 5-60). */
+    val launchArmed: Boolean get() = _state.value.timers.let { it.armed || it.rollArmed }
+
     private fun runTimers(v: Double, now: Long) {
         val dtMs = if (lastAt == 0L) 0L else now - lastAt
         val vPrev = lastV
