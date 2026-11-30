@@ -4,7 +4,7 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
-## Status as of 02:10 (session 4)
+## Status as of 02:50 (session 4)
 
 - **Range on the Drive page:** the fuel tile's label now reads e.g. "FUEL · 339 MI" (the same number as the Trip
   page's Range card). It says plain "Fuel level" until there's enough driving to know your mpg. Fits at 1024x600
@@ -13,7 +13,15 @@ This report is updated through the day (you asked for work to continue past 3:40
   tank · about 30 mi left" with a short (non-critical) chime. Change or switch it off in Setup → Warnings → "Fuel
   below (% of tank)" (0-25%, steps of 5; 0 = off). Not seen on screen yet (the demo tank is 88% full); covered by a test.
 - New test that the saved best 0-60 survives a restart, isn't replaced by a slower run, and is cleared by the
-  second Reset tap. 64 tests pass.
+  second Reset tap. 67 tests pass.
+- **More accurate 0-60 start:** the car reports speed only every ~0.76 s, so the app guessed the launch moment as
+  halfway between the last "stopped" and the first "moving" reading, which could be off by up to 0.38 s. On a real
+  launch (first reading 3+ km/h) it now works the start out from the first two moving readings. Gentle pull-aways
+  (1-2 km/h first reading, like all nine in your logs) keep the old guess, since whole-km/h readings that low are too
+  coarse. Also fixed a small quarter-mile error (the first half-second's distance was counted twice).
+- **Gear display while braking:** slowing toward a stop it kept showing the last gear (e.g. "5" at 12 mph) for
+  1.5 s; now it shows "–" as soon as the numbers stop fitting that gear. Checked against all four of your drives:
+  the 1-2-3-4-5-6 on the 20:54 pull is unchanged. (5th at ~30 mph and 850 rpm on a coast-down is real, not a bug.)
 - Re-checked session 3's stream-loop tidy-up line by line against the old code: same behaviour.
 - Still no new car logs on the USB stick (newest 22:13), so the climate decode is still waiting.
 
