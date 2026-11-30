@@ -179,7 +179,11 @@ object InnovaProtocol {
     }
 }
 
-class InnovaFrame(val type: Int, val cmd: Int, val payload: ByteArray) {
+class InnovaFrame(
+    val type: Int, val cmd: Int, val payload: ByteArray,
+    /** The adapter stopped sending partway (seen with long `DA 81` module replies over SPP); payload is what came. */
+    val truncated: Boolean = false,
+) {
     val isStatus get() = type == InnovaProtocol.STATUS
     /** For `DD` frames: the u16LE status code (C1 00 = OK). */
     val status: Int? get() =
@@ -195,8 +199,28 @@ class InnovaFrame(val type: Int, val cmd: Int, val payload: ByteArray) {
  */
 class InnovaParser(private val onFrame: (InnovaFrame) -> Unit, private val onJunk: (ByteArray) -> Unit = {}) {
     private var buf = ByteArray(0)
+    private var lastFeedAt = 0L
 
-    fun feed(bytes: ByteArray) {
+    /**
+     * Over Classic Bluetooth the adapter sometimes never sends the tail of a long reply (a 266-byte
+     * `DA 81` stopped ~20 bytes short on the car, 2026-11-29). Waiting for those bytes would swallow the
+     * next reply and leave every later answer one request behind. So when a frame has stalled for
+     * [STALL_MS] and a new frame starts, the partial one is delivered as [InnovaFrame.truncated].
+     */
+    fun feed(bytes: ByteArray, nowMs: Long = System.nanoTime() / 1_000_000) {
+        val stalled = nowMs - lastFeedAt > STALL_MS
+        lastFeedAt = nowMs
+        if (stalled && buf.size >= 4 && bytes.isNotEmpty() &&
+            (bytes[0].toInt() and 0xFF) in setOf(InnovaProtocol.DATA, InnovaProtocol.STATUS) &&
+            (buf[0].toInt() and 0xFF) in setOf(InnovaProtocol.DATA, InnovaProtocol.STATUS)
+        ) {
+            val len = (buf[2].toInt() and 0xFF) or ((buf[3].toInt() and 0xFF) shl 8)
+            if (len <= MAX_LEN && buf.size < 4 + len + 1) {
+                val f = InnovaFrame(buf[0].toInt() and 0xFF, buf[1].toInt() and 0xFF, buf.copyOfRange(4, buf.size), truncated = true)
+                buf = ByteArray(0)
+                onFrame(f)
+            }
+        }
         buf += bytes
         while (true) {
             var start = 0
@@ -219,7 +243,10 @@ class InnovaParser(private val onFrame: (InnovaFrame) -> Unit, private val onJun
         buf = buf.copyOfRange(1, buf.size)
     }
 
-    companion object { const val MAX_LEN = 4096 }
+    companion object {
+        const val MAX_LEN = 4096
+        const val STALL_MS = 300L
+    }
 }
 
 /**
@@ -391,11 +418,21 @@ class InnovaDriver(
         return if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleList(f.payload) else null
     }
 
+    /** True when the last [moduleCodes] got the adapter's explicit "module didn't answer" reply. */
+    var lastModuleAbsent = false
+        private set
+
     /** One module's trouble codes (`80` sub 05). Null if the module isn't fitted / didn't answer. */
     suspend fun moduleCodes(module: Int): ModuleReport? {
+        lastModuleAbsent = false
         val f = tryRequest(InnovaProtocol.CMD_MODULE, InnovaProtocol.moduleCodesRequest(module), timeoutMs = 9_000) ?: return null
-        trace("Module %02X reply: %s".format(module, Elm327.hex(f.payload.copyOf(minOf(f.payload.size, 48)))))
-        return if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(f.payload) else null
+        lastModuleAbsent = f.payload.size <= 8 && f.payload.firstOrNull() == 0x02.toByte()
+        trace("Module %02X reply%s: %s".format(module, if (f.truncated) " (truncated)" else "",
+            Elm327.hex(f.payload.copyOf(minOf(f.payload.size, 48)))))
+        val r = if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(f.payload) else null
+        // Belt and braces: never file one module's answer under another.
+        if (r != null && r.module != module) { log("Module %02X: got module %02X's reply, ignored".format(module, r.module)); return null }
+        return r
     }
 
     private fun List<Int>.hexList() = joinToString(" ") { "%02X".format(it) }

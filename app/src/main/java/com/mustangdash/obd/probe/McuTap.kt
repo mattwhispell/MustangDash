@@ -24,9 +24,10 @@ import java.util.concurrent.Executors
  * ProtocolCmd E_ProtOS_Can_* messages) and fans every MCU message out to registered IMcuListeners.
  *
  * One listener is registered when the app starts; every message goes to [CarBus] (decoded for the
- * Vehicle page) and, while [recording], to an mcu_<time>.txt file. It only calls the two listener
- * calls below, never RPC_SendInfo / RPC_Command / RPC_Set*, so it can't send anything to the MCU or
- * the car. It also doesn't open /dev/ttyMT*, so it can't steal bytes from the system's own reader.
+ * Vehicle page) and, while [recording], to an mcu_<time>.txt file. It never calls RPC_Command /
+ * RPC_Set* / RPC_HandleDnvKeyEvent. The one write it can make is [sendClimate]: RPC_SendInfo with message
+ * 0x50700 (E_ProtOS_Can_Air_Control, the same message Dynavin's own climate screens send), only for the
+ * codes in [CLIMATE_CODES] and the values 0/1. It doesn't open /dev/ttyMT* (the system reads it).
  *
  * android.dynavin.* isn't in the SDK, so everything goes through reflection and a raw Binder:
  * transaction codes come from the device's own IDynavinOsManager$Stub, and messages are decoded with
@@ -37,8 +38,21 @@ object McuTap {
     private const val MANAGER_DESC = "android.dynavin.IDynavinOsManager"
     private const val LISTENER_DESC = "android.dynavin.IMcuListener"
 
-    /** The only IDynavinOsManager calls this class is allowed to make. */
-    private val ALLOWED_CALLS = setOf("RPC_RequestMcuInfoChangedListener", "RPC_RemoveMcuInfoChangedListener")
+    /** The only IDynavinOsManager calls this class is allowed to make. RPC_SendInfo only via [sendClimate]. */
+    private val ALLOWED_CALLS = setOf("RPC_RequestMcuInfoChangedListener", "RPC_RemoveMcuInfoChangedListener", "RPC_SendInfo")
+
+    /** E_ProtOS_Can_Air_Control: payload StrAirControl = `<control:u8> <value:u8>`. */
+    const val AIR_CONTROL = 0x50700
+
+    /** The climate controls the app may send (Public_E_Can.E_AIR_CONTROL values). Nothing else goes out. */
+    val CLIMATE_CODES = mapOf(
+        0x10 to "Climate on/off", 0x11 to "A/C", 0x16 to "Recirculation",
+        0x20 to "Max defrost", 0x21 to "Front defrost", 0x22 to "Rear defrost",
+        0x41 to "Fan +", 0x42 to "Fan −", 0x51 to "Temp +", 0x52 to "Temp −",
+        0x31 to "Air to windshield", 0x32 to "Air to face", 0x33 to "Air to feet",
+    )
+
+    private var service: IBinder? = null
 
     private val _listening = MutableStateFlow(false)
     val listening: StateFlow<Boolean> = _listening.asStateFlow()
@@ -91,11 +105,41 @@ object McuTap {
                 p.writeString(ctx.packageName)
             }
             listener = l
+            service = svc
             _listening.value = true
             LogStore.write("MCU tap: listening to '$SERVICE'")
         } catch (t: Throwable) {
             val why = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
             LogStore.write("MCU tap unavailable: $why")
+        }
+    }
+
+    /**
+     * Sends one climate control to the CAN box (like pressing that climate button). Returns false if it
+     * couldn't be sent (not a Dynavin, listener not up, or not an allowed code/value).
+     */
+    fun sendClimate(code: Int, value: Int = 1): Boolean {
+        require(code in CLIMATE_CODES && value in 0..1) { "climate code %02X/%d is not allowed".format(code, value) }
+        val svc = service ?: return false
+        return try {
+            val cls = Class.forName("android.dynavin.McuOriginalInfo")
+            val info = cls.getConstructor().newInstance()
+            // mCmd = id (bits 0-28) | needAck (bit 29) | type (bits 30-31); type 1 = sent by the head unit.
+            cls.getMethod("setCmd", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(info, AIR_CONTROL, false, 1)
+            val data = byteArrayOf(code.toByte(), value.toByte())
+            cls.getMethod("setDataLength", Int::class.javaPrimitiveType).invoke(info, data.size)
+            cls.getMethod("setMcuData", ByteArray::class.java).invoke(info, data)
+            call(svc, "RPC_SendInfo") { p ->
+                p.writeInt(1)   // non-null parcelable
+                (info as Parcelable).writeToParcel(p, 0)
+            }
+            mark("SENT climate %02X %02X (%s)".format(code, value, CLIMATE_CODES[code]))
+            true
+        } catch (t: Throwable) {
+            val why = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            LogStore.write("Climate send failed: $why")
+            false
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mustangdash.obd.carplay.CarPlay
+import com.mustangdash.obd.climate.ClimateControl
 import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.obd.ConnState
 import com.mustangdash.obd.obd.ObdManager
@@ -112,6 +114,7 @@ fun SettingsScreen(onRequestPermissions: () -> Unit) {
                     "coolant float on top. Wireless CarPlay turns the head unit's Bluetooth off, so the adapter " +
                     "only stays connected with wired CarPlay.", fontSize = 12.sp, color = DashColors.Dim)
             }
+            WinterCard()
             DashCard(Modifier.fillMaxWidth(), title = "Connection help") {
                 OutlinedButton(onClick = { ObdManager.restartBluetooth() }, Modifier.fillMaxWidth()) { Text("Restart Bluetooth") }
                 Text("Or type the adapter's address:", fontSize = 12.sp, color = DashColors.Dim)
@@ -134,6 +137,47 @@ fun SettingsScreen(onRequestPermissions: () -> Unit) {
                     "live data, VIN, battery and check-engine status. Any standard ELM327 adapter (BLE or Classic) " +
                     "also works. Tools → Terminal shows every exchange.", fontSize = 12.sp, color = DashColors.Dim)
             }
+        }
+    }
+}
+
+@Composable
+private fun WinterCard() {
+    val w by ClimateControl.winter.collectAsState()
+    val status by ClimateControl.status.collectAsState()
+    DashCard(Modifier.fillMaxWidth(), title = "Winter mode") {
+        SwitchRow("Open MustangDash when the car starts", w.autoOpen) { v -> ClimateControl.update { it.copy(autoOpen = v) } }
+        Text("The head unit closes apps when the car turns off. Leave MustangDash on screen when you turn the car " +
+            "off; if the head unit doesn't bring it back, it needs to be on the head unit's keep-alive list.",
+            fontSize = 11.sp, color = DashColors.Faint)
+        SwitchRow("Winter mode on start", w.enabled) { v -> ClimateControl.update { it.copy(enabled = v) } }
+        StepperRow("When it's at or below", "${w.belowF}°F",
+            onMinus = { ClimateControl.update { it.copy(belowF = (it.belowF - 1).coerceAtLeast(-20)) } },
+            onPlus = { ClimateControl.update { it.copy(belowF = (it.belowF + 1).coerceAtMost(70)) } })
+        SwitchRow("Front defrost (windshield only)", w.frontDefrost) { v -> ClimateControl.update { it.copy(frontDefrost = v) } }
+        SwitchRow("Rear window defrost", w.rearDefrost) { v -> ClimateControl.update { it.copy(rearDefrost = v) } }
+        SwitchRow("Heat to max (HI)", w.maxHeat) { v -> ClimateControl.update { it.copy(maxHeat = v) } }
+        StepperRow("Fan", if (w.fan == 0) "Leave as is" else "Level ${w.fan}",
+            onMinus = { ClimateControl.update { it.copy(fan = (it.fan - 1).coerceAtLeast(0)) } },
+            onPlus = { ClimateControl.update { it.copy(fan = (it.fan + 1).coerceAtMost(7)) } })
+        OutlinedButton(onClick = { ClimateControl.runWinterNow() }, Modifier.fillMaxWidth()) { Text("Run it now") }
+        Text(status.ifEmpty { "Runs once each time the car starts, using the car's outside temperature." },
+            fontSize = 12.sp, color = DashColors.Dim)
+    }
+}
+
+@Composable
+private fun StepperRow(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        for ((t, f) in listOf("−" to onMinus, "+" to onPlus)) {
+            if (t == "+") Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = DashFonts.Condensed,
+                modifier = Modifier.width(92.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Box(
+                Modifier.size(36.dp).clip(CardShape).background(DashColors.PanelHi).border(1.dp, DashColors.Border, CardShape)
+                    .clickable(onClick = f),
+                contentAlignment = Alignment.Center,
+            ) { Text(t, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -265,10 +309,14 @@ private fun ProbePane() {
             OutlinedButton(onClick = { HeadUnitProbe.run(ctx) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                 Text(if (running) "Working…" else "Run head-unit probe")
             }
-            Text("Package logs makes one .zip (and copies it to a USB stick if one is plugged in). The probe lists " +
-                "the head unit's services, sensors, devices and apps; it doesn't send anything to the car.",
+            Text("Logs, CAN box recordings and probe reports are copied to a plugged-in USB stick every minute " +
+                "(folder MustangDash). Package logs also makes one .zip. The probe only reads; debug builds run it " +
+                "and the CAN box recording automatically.",
                 fontSize = 12.sp, color = DashColors.Dim)
             Spacer(Modifier.weight(1f))
+            val usb by LogStore.usbStatus.collectAsState()
+            if (usb.isNotEmpty()) Text(usb, fontSize = 11.sp, color = DashColors.Good)
+            OutlinedButton(onClick = { LogStore.syncToUsbNow() }, modifier = Modifier.fillMaxWidth()) { Text("Copy to USB now") }
             Caps("Log folder", size = 11)
             Text(LogStore.root().absolutePath, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = DashColors.AccentGlow)
         }

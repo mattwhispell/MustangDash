@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Optional mini gauges floating over CarPlay (ZLINK5) and other apps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Winter mode / auto-open when the car starts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Log files and probe reports go to /sdcard/MustangDash so they're easy to find (Android 9 and below). -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -50,5 +52,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Car start: a cold boot, or the head unit's quick-boot wake (autochips QB_POWERON). -->
+        <receiver android:name=".climate.CarStartReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="autochips.intent.action.QB_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

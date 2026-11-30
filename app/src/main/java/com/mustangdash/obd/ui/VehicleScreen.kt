@@ -3,6 +3,7 @@ package com.mustangdash.obd.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mustangdash.obd.motion.Motion
+import com.mustangdash.obd.climate.ClimateControl
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.obd.TireState
 import com.mustangdash.obd.obd.ObdManager.Derived
@@ -48,28 +50,46 @@ fun VehicleScreen() {
     val m by Motion.state.collectAsState()
     val values by ObdManager.values.collectAsState()
     val imperial by ObdManager.imperial.collectAsState()
-    val vin by ObdManager.vin.collectAsState()
     val tires by ObdManager.tires.collectAsState()
+    val climateStatus by ClimateControl.status.collectAsState()
     fun temp(f: Double?) = f?.let { if (imperial) "%.0f".format(it) else "%.0f".format((it - 32) * 5 / 9) } ?: "--"
     val tUnit = if (imperial) "°F" else "°C"
 
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         // Climate + body status
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashCard(Modifier.fillMaxWidth().weight(1.25f), title = "Climate",
+            DashCard(Modifier.fillMaxWidth().weight(1.9f), title = "Climate",
                 trailing = if (car.online) null else "no CAN box data") {
                 val c = car.climate
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatBlock("Set", temp(c?.setF) + "°", "", Modifier.weight(1f).fillMaxHeight(), sample = "88°")
+                    Column(Modifier.weight(1.4f).fillMaxHeight()) {
+                        Caps("Set", size = 11)
+                        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StepButton("−") { ClimateControl.press(ClimateControl.TEMP_DOWN) }
+                            AutoSizeText(c?.setText(imperial) ?: "--°", Modifier.weight(1f).fillMaxHeight(), sample = "88°", maxSize = 44.sp,
+                                fontWeight = FontWeight.Bold)
+                            StepButton("+") { ClimateControl.press(ClimateControl.TEMP_UP) }
+                        }
+                    }
                     StatBlock("Outside", temp(car.outsideF ?: values["ambient"]?.let { Units.cToF(it) }) + "°", "",
                         Modifier.weight(1f).fillMaxHeight(), sample = "-88°")
                 }
-                Caps("Fan", size = 11)
-                FanBars(c?.fan ?: 0, Modifier.fillMaxWidth().height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("A/C", c?.ac == true)
-                    Chip("Recirc", c?.recirc == true)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StepButton("−") { ClimateControl.press(ClimateControl.FAN_DOWN) }
+                    Column(Modifier.weight(1f)) {
+                        Caps("Fan", size = 10)
+                        FanBars(c?.fan ?: 0, Modifier.fillMaxWidth().height(16.dp))
+                    }
+                    StepButton("+") { ClimateControl.press(ClimateControl.FAN_UP) }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClimateToggle("A/C", c?.ac == true, Modifier.weight(1f)) { ClimateControl.press(ClimateControl.AC) }
+                    ClimateToggle("Recirc", c?.recirc == true, Modifier.weight(1f)) { ClimateControl.press(ClimateControl.RECIRC) }
+                    ClimateToggle("Defrost", false, Modifier.weight(1f)) { ClimateControl.press(ClimateControl.FRONT_DEFROST) }
+                    ClimateToggle("Rear", c?.rearDefrost == true, Modifier.weight(1f)) { ClimateControl.press(ClimateControl.REAR_DEFROST) }
+                }
+                if (climateStatus.isNotEmpty()) Text(climateStatus, fontSize = 10.sp, color = DashColors.Faint, maxLines = 1)
             }
             DashCard(Modifier.fillMaxWidth().weight(1f), title = "Body") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -78,7 +98,6 @@ fun VehicleScreen() {
                 }
                 InfoRow("Last button", car.lastKey ?: "--")
                 InfoRow("Battery", (values["ecuvolt"] ?: values[Derived.ADAPTER_V])?.let { "%.1f V".format(it) } ?: "--")
-                InfoRow("VIN", vin ?: "--")
             }
         }
         // Tires
@@ -115,6 +134,24 @@ private fun InfoRow(label: String, value: String) {
         Text(label, fontSize = 13.sp, color = DashColors.Dim, modifier = Modifier.weight(1f), maxLines = 1)
         Text(value, fontSize = 15.sp, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold, maxLines = 1)
     }
+}
+
+@Composable
+private fun StepButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(38.dp).clip(CardShape).background(DashColors.PanelHi).border(1.dp, DashColors.Border, CardShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = DashColors.Text) }
+}
+
+@Composable
+private fun ClimateToggle(text: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.height(36.dp).clip(CardShape).background(if (on) DashColors.AccentDeep else DashColors.PanelHi)
+            .border(1.dp, if (on) DashColors.Accent else DashColors.Border, CardShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Caps(text, color = if (on) DashColors.Text else DashColors.Dim, size = 11) }
 }
 
 @Composable

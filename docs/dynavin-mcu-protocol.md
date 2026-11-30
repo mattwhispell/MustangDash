@@ -98,6 +98,33 @@ fan level (4-7); bytes 4-5 = air outlets (winder up/head/down, 2-bit each) then 
 bytes 6-7 = temp_left (0.1 °F); 8-9 and 10-11 = `FF FF` (no right/rear zone on this car). Byte 0's top two bits
 are A/C (1 = off, 2 = on). The exact bit positions of show_type/open/auto in bytes 0-2 are not pinned down.
 
+## Climate control (sending)
+
+Dynavin's own climate screens send **`0x50700` E_ProtOS_Can_Air_Control**, type 1 (from the head unit), via
+`IDynavinOsManager.RPC_SendInfo(McuOriginalInfo)`. Payload = StrAirControl `<control:u8> <value:u8>`, control =
+`Public_E_Can.E_AIR_CONTROL`: 10 switch, 11 A/C, 12 A/C max, 13 auto, 15 dual, 16 recirculation, 17 rear demister,
+18 sync, 20 max front defrost, 21 front defrost, 22 rear window heat, 23 driver seat heat, 24 passenger seat heat,
+25 steering heat, 30 air direction, 31 up, 32 head, 33 down, 40 fan speed, 41 fan +, 42 fan −, 50 left temp,
+51 left temp +, 52 left temp −, 53-55 right temp, 56-58 rear temp. `McuOriginalInfo.mCmd` = id (bits 0-28) |
+needAck (bit 29) | type (bits 30-31); built with `setCmd(id, needAck, type)`, `setDataLength`, `setMcuData`.
+
+MustangDash sends only 10/11/16/20/21/22/31-33/41/42/51/52 with value 0 or 1 (`McuTap.sendClimate`).
+**Confirmed on the car (2026-11-29 night):** the Mustang's CAN box acts on them; value 1 = one button press
+(temp +/− and fan +/− step once, the toggles flip). The
+climate status (`0x58500`) coming back shows the result; the session log marks each send.
+
+Climate keys seen on the car (McuKey 400 + n): `0x194` front defrost, `0x195` **rear defrost** (user, 2026-11-29
+night), `0x192/0x193` temp, `0x196` air direction, `0x197` A/C, `0x199/0x19A` fan, `0x19B` recirc. Set temperature
+**HI** arrives as 4090 (409.0 °F); LO not captured yet (the app logs any set temp outside 50-95 °F).
+
+**Quick boot kills apps:** `com.autochips.quickbootmanager` force-stops every app at power-off except a whitelist
+(`/system/etc/qb_list.xml`, `app_whitelist`), and seems to restart the app that was in front on resume
+(`sys.qb.startapp_onresume`, "would be started when resume"). A force-stopped app gets no broadcasts, so
+MustangDash's BOOT_COMPLETED / QB_POWERON receiver can't open it on its own. The probe now dumps qb_list.xml.
+
+The head unit's quick-boot wake broadcasts `autochips.intent.action.QB_POWERON` (also PREQB_POWERON,
+QB_POWEROFF, PREQB_POWEROFF); MustangDash listens for it and BOOT_COMPLETED for winter mode / auto-open.
+
 ## All ids
 
 | id | name(s) |

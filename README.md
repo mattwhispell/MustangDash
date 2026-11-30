@@ -19,6 +19,8 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
   GPS compass, altitude and speedometer error, and the tire-pressure panel (values still to come)
 - **Codes**: check-engine status, emissions readiness, and trouble codes from every module (engine, ABS, airbags,
   body, climate, power steering…) through the HT500's module scan; clearing codes only with an ELM327 adapter
+- **Climate**: A/C, recirculation, defrost, rear defrost, fan and temperature buttons on the Vehicle page, and a
+  winter mode (Setup) that turns on max defrost, rear defrost and full heat when the car starts cold
 - **CarPlay**: opens ZLINK5. With "Mini gauges" on (Setup), speed, RPM and coolant float on top of CarPlay.
 - **Setup**: adapter scan/connect, units, mini gauges. **Tools**: raw terminal, CAN box recorder, head-unit probe and log export.
 

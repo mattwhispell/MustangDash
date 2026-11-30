@@ -26,5 +26,7 @@ Dynavin 8 Android head unit. Plus PC-side Python tools for probing the Bluetooth
   their exact read forms (`InnovaProtocol.payloadAllowed`: tire pressures, trans temp, module list, module codes). Never allow
   8C/8D/8E (oil-life reset procedure) or 80 sub-command 06.
 - Head unit: the `dynavinos` binder service (android.dynavin.IDynavinOsManager) owns the MCU/CAN-box link.
-  Only call the listener register/unregister RPCs (`McuTap.ALLOWED_CALLS`); never RPC_SendInfo, RPC_Command,
-  RPC_Set*, RPC_HandleDnvKeyEvent etc. (they write to the MCU). Never open /dev/ttyMT* (the system reads it).
+  Only call the listener register/unregister RPCs, plus RPC_SendInfo through `McuTap.sendClimate` only:
+  message 0x50700 (E_ProtOS_Can_Air_Control), the codes in `McuTap.CLIMATE_CODES`, value 0/1 (user asked for
+  climate control, 2026-11-29). Never any other RPC_SendInfo message, RPC_Command, RPC_Set*,
+  RPC_HandleDnvKeyEvent etc. (they write to the MCU). Never open /dev/ttyMT* (the system reads it).

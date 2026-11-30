@@ -96,6 +96,12 @@ and the `64` session request stay refused. Module 01's codes (the PCM, OEM read)
 readable" message. Modules that don't answer (~5.5 s each) are skipped for the rest of the session. The same three modules had the same records in the first capture, where the app also sent sub `06` to
 exactly these modules. So `06` may not erase after all (or the codes came back). It stays forbidden anyway.
 
+**Over Classic SPP (car, 2026-11-29 22:02):** long `DA 81` replies sometimes stop short (module 02's 266-byte
+reply lost its last ~20 bytes). Waiting for the rest swallowed the next reply and shifted every later answer by
+one module. `InnovaParser` now hands over a frame that stalled for 300 ms once the next frame starts
+(`InnovaFrame.truncated`), and `moduleCodes` drops any reply whose module id doesn't match the request.
+That scan also showed the three stored codes from the afternoon (B11E8, U0256, U3003/U0401) gone.
+
 ## Service checks (`61`), oil reset (`8C`/`8D`/`8E`)
 
 `61 <item> 04` reads one "service check" value. Replies: `DA 62 02 00 <u16>` (here always `00 00`, after a ~18 s

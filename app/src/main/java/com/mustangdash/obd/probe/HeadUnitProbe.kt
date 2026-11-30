@@ -56,7 +56,6 @@ object HeadUnitProbe {
     /** Files on storage that might be CAN logs written by the built-in logger. */
     private val LOG_FILE = Regex("(?i)(^|[^s])can|mcu|obd|\\.(asc|blf|trc|candump|csv|log)$")
 
-    private const val MAX_FOUND_COPY = 60L * 1024 * 1024
 
     /** Adds a line to the Probe tab output (and the session log), for other tools like [McuTap]. */
     fun post(s: String) = status(s)
@@ -64,6 +63,22 @@ object HeadUnitProbe {
     private fun status(s: String) {
         _lines.update { (it + s).takeLast(200) }
         LogStore.write("Probe: $s")
+    }
+
+    /**
+     * Debug builds: run the probe by itself (about a minute after the app starts, at most every 6 hours),
+     * so a fresh report is on the USB stick after each drive without tapping anything.
+     */
+    fun autoRun(context: Context) {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val prefs = context.getSharedPreferences("ui", 0)
+        if (System.currentTimeMillis() - prefs.getLong("probe_auto_at", 0) < 6 * 3_600_000L) return
+        scope.launch {
+            kotlinx.coroutines.delay(60_000)
+            prefs.edit().putLong("probe_auto_at", System.currentTimeMillis()).apply()
+            status("Automatic probe (debug build)")
+            run(context)
+        }
     }
 
     fun run(context: Context) {
@@ -75,7 +90,8 @@ object HeadUnitProbe {
                 val dir = File(LogStore.root(), "probe_${LogStore.stamp()}").apply { mkdirs() }
                 status("Writing to ${dir.absolutePath}")
                 Probe(context.applicationContext, dir).runAll()
-                status("DONE. Now tap 'Package logs for sending'.")
+                status("DONE. It's copied to the USB stick automatically within a minute.")
+                LogStore.syncToUsbNow()
             } catch (t: Throwable) {
                 status("Probe failed: $t")
             } finally {
@@ -168,6 +184,8 @@ object HeadUnitProbe {
                 "sdcard" to "ls -la /sdcard /storage /mnt 2>&1",
                 "dvncan" to "ls -laR /sdcard/DVNCAN* 2>&1",
                 "tty_users" to "ls -l /proc/*/fd 2>/dev/null | grep -i tty; cat /proc/tty/driver/* 2>&1 | head -n 50",
+                // Quick-boot: which apps survive power-off (whitelist) and whether the front app is restarted.
+                "quickboot" to "cat /system/etc/qb_list.xml /vendor/etc/qb_list.xml 2>&1; getprop | grep -i -E 'qb|ipo|boot'",
             )
             for ((name, cmd) in cmds) {
                 status("  shell: $name")
@@ -314,20 +332,8 @@ object HeadUnitProbe {
             for (f in dedup.sortedByDescending { it.lastModified() }) {
                 report.println("  %s %10d  %s%s".format(fmt.format(Date(f.lastModified())), f.length(), f.path, if (f.isDirectory) "/" else ""))
             }
-            // Copy the most recent CAN-named files so they can be inspected on the PC.
-            val copyDir = File(dir, "found_files").apply { mkdirs() }
-            var total = 0L
-            for (f in dedup.filter { it.isFile && Regex("(?i)can|mcu|bus").containsMatchIn(it.path) }.sortedByDescending { it.lastModified() }) {
-                if (total + f.length() > MAX_FOUND_COPY) break
-                try {
-                    f.copyTo(File(copyDir, f.path.trimStart('/').replace('/', '_')), overwrite = true)
-                    total += f.length()
-                } catch (_: Throwable) {}
-            }
-            report.println("Copied ${total / 1024} KB of CAN-named files to found_files/")
-
             // The built-in CAN logger writes to /sdcard/DVNCAN<n>/ with file names that don't say "can":
-            // copy those folders whole.
+            // list those folders (no copies: they only bloated the exports).
             val canDirs = (listOf(File("/sdcard")).flatMap { it.listFiles()?.toList() ?: emptyList() } + dedup)
                 .filter { it.isDirectory && Regex("(?i)^dvn.*can|canlog|can_?log").containsMatchIn(it.name) }
                 .distinctBy { try { it.canonicalPath } catch (_: Throwable) { it.path } }
@@ -336,14 +342,8 @@ object HeadUnitProbe {
                 report.println("CAN logger folder ${d.path}: ${files.size} files")
                 for (f in files.sortedByDescending { it.lastModified() }) {
                     report.println("  %s %10d  %s".format(fmt.format(Date(f.lastModified())), f.length(), f.path))
-                    if (total + f.length() > MAX_FOUND_COPY) continue
-                    try {
-                        f.copyTo(File(copyDir, f.path.trimStart('/').replace('/', '_')), overwrite = true)
-                        total += f.length()
-                    } catch (_: Throwable) {}
                 }
             }
-            report.println("Copied ${total / 1024} KB in total to found_files/")
         }
 
         // ------------------------------------------------------------------ 8

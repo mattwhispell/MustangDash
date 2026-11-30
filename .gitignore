@@ -20,3 +20,6 @@ __pycache__/
 
 # New probe runs (curated logs live in tools/logs/)
 tools/ble_probe_*.txt
+
+# Overnight session lock
+docs/overnight-lock.txt

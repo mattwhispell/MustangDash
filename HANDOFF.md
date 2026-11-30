@@ -45,6 +45,18 @@
    docs/innova-protocol.md "Other commands"): full heartbeat bit map, sound settings, MCU on-time, climate struct
    order, HT500 `01` = freeze frame, `4A` = VIN + vehicle ids. Added PIDs 03 (fuel system) and 32 (EVAP pressure).
    Still unknown: HT500 `3F`, tire status items 4B-4E (2.0), climate bytes 0-2 bit positions.
+   Climate control + winter mode (`climate/ClimateControl.kt`): Vehicle page buttons and a winter routine
+   (max defrost, rear defrost, temp + to HI when outside ≤ 32/40/50 °F, once per car start; optional auto-open)
+   send E_ProtOS_Can_Air_Control through the one allowed write (`McuTap.sendClimate`). Confirmed working on the car.
+   Winter mode now: front defrost only (0x21), rear defrost, temp to HI, optional fan level, threshold per °F.
+   Auto-open didn't work on the car: quick boot force-stops the app at power-off (see dynavin doc).
+   Logs auto-mirror to the USB stick every minute and on PREQB_POWEROFF (`LogStore.syncToUsb`); debug builds also
+   auto-record the CAN box every session and auto-run the probe (≤ every 6 h, no more file copying).
+   USB mirror works: files land in `<stick>/Android/data/com.mustangdash.obd/files/MustangDash/` (apps can't write
+   the stick's root on this unit). It copies both log folders (app-private before the storage permission, then
+   /sdcard/MustangDash). Quick boot's whitelist (/system/etc/qb_list.xml) has no room for us without root, and
+   lists `com.dnv.dnv_air` (Dynavin's own climate app, installed): a recording while using it would show its
+   exact climate messages.
 3. UI overhaul (2026-11-29 evening): dark red/black cluster theme (Roboto Condensed numbers), pages Drive,
    Performance, Engine, Trip, Vehicle, Codes, CarPlay, Setup, Tools. The theme lowers the density on wide screens
    that report less than ~800x470 dp (Dynavin 1024x600 at 320 dpi → density ~1.28). Every page is laid out to fit

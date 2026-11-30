@@ -62,4 +62,21 @@ class ModuleScanTest {
         assertNull(g.raw(2600.0, 60.0))   // 43 rpm per km/h: between 2nd and 3rd = shifting
         assertNull(g.raw(800.0, 0.0))
     }
+
+    /**
+     * 2026-11-29 22:02 on the car: module 02's 266-byte reply stopped ~20 bytes short over SPP. The parser
+     * must hand over what came once the next reply starts, so later answers stay matched to their requests.
+     */
+    @Test fun stalledLongReplyDoesNotShiftLaterOnes() {
+        val got = mutableListOf<com.mustangdash.obd.obd.InnovaFrame>()
+        val parser = com.mustangdash.obd.obd.InnovaParser({ got += it })
+        val head = h("DA 81 05 01 00 01 00 00 AA FF FF 02 00 02 3C 00 68 07 00 00 26 00 04 91 E8 16 08 11")
+        parser.feed(head + ByteArray(200), nowMs = 1_000)          // ~230 of 266 bytes, then nothing
+        val noAnswer = h("DA 81 07 00 02 00 00 00 11 00 00 75")      // next module's reply, 9 s later
+        parser.feed(noAnswer, nowMs = 10_000)
+        assertEquals(2, got.size)
+        assertTrue(got[0].truncated)
+        assertEquals(listOf("B11E8-16"), InnovaProtocol.parseModuleCodes(got[0].payload)!!.codes.map { it.full })
+        assertEquals("02 00 00 00 11 00 00", hex(got[1].payload))
+    }
 }

@@ -14,6 +14,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -37,7 +41,67 @@ object LogStore {
     fun init(context: Context) {
         ctx = context.applicationContext
         openSession()
+        // Mirror logs to a plugged-in USB stick every minute, so nothing has to be copied by hand.
+        sync.scheduleWithFixedDelay({ syncToUsb() }, 20, 60, TimeUnit.SECONDS)
     }
+
+    // ---------------------------------------------------------------- USB mirror
+
+    private val sync = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "usbsync").apply { isDaemon = true } }
+    private val _usbStatus = MutableStateFlow("")
+    /** "Copied to /storage/udisk1/MustangDash at 9:41 PM" or why not, for the Tools page. */
+    val usbStatus: StateFlow<String> = _usbStatus.asStateFlow()
+
+    /** Copies new or changed logs, CAN box recordings and probe reports to the USB stick. Safe to call any time. */
+    fun syncToUsbNow() { sync.execute { syncToUsb() } }
+
+    private fun syncToUsb() {
+        try {
+            val target = usbTarget() ?: run { _usbStatus.value = "No writable USB stick found"; return }
+            var copied = 0
+            // Both log folders: before the storage permission is granted (e.g. right after a reinstall) files
+            // go to the app's private folder, afterwards to /sdcard/MustangDash.
+            for (root in allRoots()) root.walkTopDown()
+                .onEnter { d -> d.name != "export" && d.name != "apks" && d.name != "found_files" }
+                .filter { it.isFile && it.length() < MAX_SYNC_FILE }
+                .forEach { f ->
+                    val dst = File(target, f.relativeTo(root).path)
+                    if (dst.exists() && dst.length() == f.length()) return@forEach
+                    try {
+                        dst.parentFile?.mkdirs()
+                        f.copyTo(dst, overwrite = true)
+                        copied++
+                    } catch (_: Throwable) {}
+                }
+            _usbStatus.value = "USB: ${target.absolutePath}" + (if (copied > 0) " ($copied updated at ${SimpleDateFormat("h:mm a", Locale.US).format(Date())})" else "")
+        } catch (t: Throwable) {
+            _usbStatus.value = "USB copy failed: ${t.message}"
+        }
+    }
+
+    /** Every folder logs may have been written to (shared and app-private), existing ones only. */
+    private fun allRoots(): List<File> = listOf(
+        File(Environment.getExternalStorageDirectory(), "MustangDash"),
+        File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "MustangDash"),
+    ).filter { it.isDirectory }.distinctBy { it.absolutePath }
+
+    /** `<stick>/MustangDash` if apps may write there, else the app's own folder on the stick (always allowed). */
+    private fun usbTarget(): File? {
+        val dirs = removableDirs()
+        for (d in dirs.sortedBy { if (it.absolutePath.contains("/Android/data/")) 1 else 0 }) {
+            val t = File(d, "MustangDash")
+            if (writable(t)) return t
+        }
+        return null
+    }
+
+    private fun writable(dir: File): Boolean = try {
+        dir.mkdirs()
+        val probe = File(dir, ".write_test")
+        probe.writeText("ok"); probe.delete(); true
+    } catch (_: Throwable) { false }
+
+    private const val MAX_SYNC_FILE = 25L * 1024 * 1024
 
     /** True when we can write to the shared `/sdcard/MustangDash` folder. */
     private fun hasSharedStorage(): Boolean =
@@ -111,8 +175,10 @@ object LogStore {
         val zip = File(exportDir, "MustangDash_${stamp()}.zip")
         var count = 0
         ZipOutputStream(FileOutputStream(zip)).use { zos ->
+            // Skip earlier exports and the big APK/code copies old probes made (they made zips of ~470 MB).
             root.walkTopDown()
-                .filter { it.isFile && !it.absolutePath.startsWith(exportDir.absolutePath) }
+                .onEnter { d -> d.absolutePath != exportDir.absolutePath && d.name != "apks" }
+                .filter { it.isFile && it.length() < MAX_SYNC_FILE }
                 .forEach { f ->
                     try {
                         zos.putNextEntry(ZipEntry(f.relativeTo(root).path.replace('\\', '/')))

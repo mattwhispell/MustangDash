@@ -989,7 +989,7 @@ object ObdManager {
                     ids.forEachIndexed { i, id ->
                         _diag.update { it.copy(progress = "Scanning ${MODULE_NAMES[id] ?: "module %02X".format(id)} (${i + 1} of ${ids.size})…") }
                         val r = d.moduleCodes(id)
-                        if (r == null) absentModules += id else reports += r
+                        if (r != null) reports += r else if (d.lastModuleAbsent) absentModules += id
                     }
                     log("Module scan: " + reports.joinToString { r -> "%02X:%d".format(r.module, r.codes.size) } +
                         "; no answer from " + absentModules.joinToString(" ") { "%02X".format(it) })

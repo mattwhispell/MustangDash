@@ -32,4 +32,19 @@ class McuDecodeTest {
         assertEquals("Fan +", McuDecode.key(hex("A5 C4 14 01 99 01 02 00")))
         assertNull(McuDecode.key(hex("12 8D 13 01 00 00 11 00")))   // release
     }
+
+    @Test fun accAndRearDefrost() {
+        assertEquals(true, McuDecode.acc(hex("15 53 01 20")))
+        assertEquals(false, McuDecode.acc(hex("15 52 01 20")))
+        assertEquals(true, McuDecode.climate(hex("41 01 61 38 50 11 BC 02 FF FF FF FF 00 FF 00 00"))!!.rearDefrost)
+        assertEquals(false, McuDecode.climate(hex("41 01 61 30 50 11 BC 02 FF FF FF FF 00 FF 00 00"))!!.rearDefrost)
+    }
+
+    /** Only the listed climate controls, value 0/1, may ever be sent to the MCU. */
+    @Test fun climateSenderRefusesAnythingElse() {
+        for ((code, value) in listOf(0x01 to 1, 0x50 to 1, 0x11 to 2, 0xFF to 0)) {
+            try { com.mustangdash.obd.probe.McuTap.sendClimate(code, value); throw AssertionError("allowed %02X/%d".format(code, value)) }
+            catch (_: IllegalArgumentException) {}
+        }
+    }
 }
