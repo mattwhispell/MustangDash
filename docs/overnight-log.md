@@ -87,3 +87,4 @@
   Motion with saved bests (prefs mock) to guard noteRuns; (4) keep the report current.
 - 01:49 Session 4 (pick-up 01:45) start. Lock taken. No new car logs on E: (newest 22:13).
 - 01:50 Drive page: the fuel tile's label shows range to empty ("FUEL · 339 MI", same TripBook.rangeKm as the Trip card; plain "Fuel level" until there's enough driving). Emulator 1024x600 + 800x480 fit. Green.
+- 01:56 MotionBestsTest: fake SharedPreferences; a loaded best survives a slower run, a faster run replaces and saves it, Reset peaks keeps it, Clear bests removes it from prefs, empty prefs start empty (Motion.loadBests now internal for the test). Note: 0-60 starts halfway between the last stopped and first moving sample (±0.38 s at the car's speed rate); left as is, no real launch in the logs to tune against. Green (63 tests).

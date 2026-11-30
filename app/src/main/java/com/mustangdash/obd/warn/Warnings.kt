@@ -8,6 +8,8 @@ import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.obd.ObdManager.Derived
 import com.mustangdash.obd.obd.TireState
+import com.mustangdash.obd.trip.TripBook
+import com.mustangdash.obd.trip.TripLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +32,8 @@ data class WarnSettings(
     val voltHigh: Double = 15.2,
     val tireLowPsi: Int = 28,
     val mil: Boolean = true,
+    /** Fuel level (PID 2F, % of the tank) below this shows "Fuel low" with the range left; 0 turns it off. */
+    val fuelLowPct: Int = 10,
     /** Shift light on the Drive tach. */
     val shiftLight: Boolean = true,
     val shiftRpm: Int = 6000,
@@ -48,9 +52,9 @@ object WarningRules {
     /** Other readings older than this are ignored (trans temp is read every 5 min, slow PIDs rotate every ~2 min). */
     const val VALUE_MAX_AGE_MS = 6 * 60_000L
 
-    /** [ageMs] gives how old each reading is (null: unknown, treated as fresh). */
+    /** [ageMs] gives how old each reading is (null: unknown, treated as fresh); [rangeKm] is the distance to empty, if known. */
     fun evaluate(all: Map<String, Double>, tires: TireState?, milOn: Boolean?, s: WarnSettings, imperial: Boolean,
-                 ageMs: (String) -> Long? = { null }): List<Warning> {
+                 rangeKm: Double? = null, ageMs: (String) -> Long? = { null }): List<Warning> {
         if (!s.enabled) return emptyList()
         val v = all.filterKeys { k -> (ageMs(k) ?: 0L) <= if (k == "rpm") RPM_MAX_AGE_MS else VALUE_MAX_AGE_MS }
         fun temp(c: Double) = if (imperial) "%.0f°F".format(cToF(c)) else "%.0f°C".format(c)
@@ -69,6 +73,12 @@ object WarningRules {
             if (low.isNotEmpty()) out += Warning("tire", "Tire pressure low",
                 low.joinToString(", ") { (w, p) -> if (imperial) "%s %.0f psi".format(w, p) else "%s %.0f kPa".format(w, p!! * 6.894757) },
                 critical = low.any { it.second!! < s.tireLowPsi - 6 })
+        }
+        v["fuellevel"]?.let { p ->
+            if (s.fuelLowPct > 0 && p >= 0 && p < s.fuelLowPct) {
+                val left = rangeKm?.let { if (imperial) " · about %.0f mi left".format(it / 1.609344) else " · about %.0f km left".format(it) } ?: ""
+                out += Warning("fuel", "Fuel low", "%.0f%% of the tank%s".format(p, left), critical = false)
+            }
         }
         if (s.mil && milOn == true) out += Warning("mil", "Check engine light on", "See the Codes page", critical = false)
         return out
@@ -130,6 +140,7 @@ object Warnings {
             voltLow = p.getFloat("warn_volt_low", d.voltLow.toFloat()).toDouble(),
             voltHigh = p.getFloat("warn_volt_high", d.voltHigh.toFloat()).toDouble(),
             tireLowPsi = p.getInt("warn_tire_psi", d.tireLowPsi), mil = p.getBoolean("warn_mil", d.mil),
+            fuelLowPct = p.getInt("warn_fuel_pct", d.fuelLowPct),
             shiftLight = p.getBoolean("shift_on", d.shiftLight), shiftRpm = p.getInt("shift_rpm", d.shiftRpm),
             nightDim = p.getBoolean("night_dim", d.nightDim),
         )
@@ -148,7 +159,7 @@ object Warnings {
             ?.putBoolean("warn_on", s.enabled)?.putBoolean("warn_chime", s.chime)
             ?.putInt("warn_coolant_f", s.coolantF)?.putInt("warn_trans_f", s.transF)
             ?.putFloat("warn_volt_low", s.voltLow.toFloat())?.putFloat("warn_volt_high", s.voltHigh.toFloat())
-            ?.putInt("warn_tire_psi", s.tireLowPsi)?.putBoolean("warn_mil", s.mil)
+            ?.putInt("warn_tire_psi", s.tireLowPsi)?.putBoolean("warn_mil", s.mil)?.putInt("warn_fuel_pct", s.fuelLowPct)
             ?.putBoolean("shift_on", s.shiftLight)?.putInt("shift_rpm", s.shiftRpm)?.putBoolean("night_dim", s.nightDim)
             ?.apply()
     }
@@ -163,7 +174,9 @@ object Warnings {
     private fun tick(now: Long) {
         val s = _settings.value
         val raw = WarningRules.evaluate(ObdManager.values.value, ObdManager.tires.value, ObdManager.diag.value.milOn,
-            s, ObdManager.imperial.value, ObdManager::valueAgeMs)
+            s, ObdManager.imperial.value,
+            TripBook.rangeKm(ObdManager.values.value["fuellevel"], TripLog.fill.value, TripLog.drive.value, TripLog.history.value),
+            ObdManager::valueAgeMs)
         val shown = debouncer.update(now, raw).filter { (snoozedUntil[it.id] ?: 0L) < now }
         _active.value = shown
         val ids = shown.map { it.id }.toSet()

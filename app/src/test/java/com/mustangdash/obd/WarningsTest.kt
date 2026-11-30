@@ -63,4 +63,13 @@ class WarningsTest {
         // A coolant reading from 10 minutes ago doesn't.
         assertTrue(WarningRules.evaluate(v, null, null, s, true) { 600_000L }.none { it.id == "coolant" })
     }
+
+    @Test fun fuelLowShowsRangeLeft() {
+        val s = WarnSettings()
+        val w = WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true, rangeKm = 48.28).single()
+        assertTrue(w.id == "fuel" && !w.critical && w.detail == "8% of the tank · about 30 mi left")
+        assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true).single().detail == "8% of the tank")
+        assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 12.0), null, null, s, true).isEmpty())
+        assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s.copy(fuelLowPct = 0), true).isEmpty())
+    }
 }

@@ -172,6 +172,9 @@ private fun AlertsCard(imperial: Boolean) {
         StepperRow("Tire below", if (imperial) "${s.tireLowPsi} psi" else "%.0f kPa".format(s.tireLowPsi * 6.894757),
             onMinus = { Warnings.update { it.copy(tireLowPsi = (it.tireLowPsi - 1).coerceAtLeast(15)) } },
             onPlus = { Warnings.update { it.copy(tireLowPsi = (it.tireLowPsi + 1).coerceAtMost(40)) } })
+        StepperRow("Fuel below (% of tank)", if (s.fuelLowPct == 0) "Off" else "${s.fuelLowPct}%",
+            onMinus = { Warnings.update { it.copy(fuelLowPct = (it.fuelLowPct - 5).coerceAtLeast(0)) } },
+            onPlus = { Warnings.update { it.copy(fuelLowPct = (it.fuelLowPct + 5).coerceAtMost(25)) } })
         SwitchRow("Check-engine light", s.mil) { v -> Warnings.update { it.copy(mil = v) } }
         SwitchRow("Shift light on the tach", s.shiftLight) { v -> Warnings.update { it.copy(shiftLight = v) } }
         StepperRow("Shift at", "%,d rpm".format(s.shiftRpm),
