@@ -38,9 +38,10 @@ class DriveReplayTest {
                     val g = gear.update(rpm, kmh)
                     gearTicks[g?.toString() ?: "-"] = (gearTicks[g?.toString() ?: "-"] ?: 0) + 1
                     if (g != null && lastGear != null && g != lastGear) flips++
-                    // Wrong gear check: 6th below 60 km/h or 1st above 60 km/h can't happen in a 6R80 Mustang.
+                    // Wrong gear check: 1st above 85 km/h would be ~7,400 rpm (past redline); 5th/6th under 40 km/h would
+                    // be under ~730 rpm (below idle). 5th at 44-49 km/h on a coast-down and 1st to 68 km/h at WOT are real.
                     val k = kmh
-                    if (g != null && k != null && ((g >= 5 && k < 50) || (g == 1 && k > 60)))
+                    if (g != null && k != null && ((g >= 5 && k < 40) || (g == 1 && k > 85)))
                         badGears += "t=%d gear %d at %.0f km/h %.0f rpm".format(nextTick, g, k, rpm ?: 0.0)
                     if (g != null) lastGear = g
                     nextTick += 250
