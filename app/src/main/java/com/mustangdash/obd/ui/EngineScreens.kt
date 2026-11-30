@@ -131,6 +131,9 @@ fun TripScreen() {
     val values by ObdManager.values.collectAsState()
     var sel by rememberSaveable { mutableIntStateOf(0) }
     val trip = listOf(drive, fill, tripA)[sel]
+    val cal by TripLog.cal.collectAsState()
+    var fillDialog by remember { mutableStateOf(false) }
+    var fillMsg by remember { mutableStateOf<String?>(null) }
 
     val dist = Units.dist(trip.distanceKm, imperial)
     val fuel = if (imperial) trip.fuelL * Units.L_TO_GAL else trip.fuelL
@@ -158,7 +161,7 @@ fun TripScreen() {
                 }
                 Spacer(Modifier.weight(1f))
                 when (sel) {
-                    1 -> OutlinedButton(onClick = { TripLog.resetFill() }, Modifier.height(36.dp)) { Text("Filled up", fontSize = 13.sp) }
+                    1 -> OutlinedButton(onClick = { fillDialog = true }, Modifier.height(36.dp)) { Text("Filled up…", fontSize = 13.sp) }
                     2 -> OutlinedButton(onClick = { TripLog.resetTripA() }, Modifier.height(36.dp)) { Text("Reset", fontSize = 13.sp) }
                 }
             }
@@ -189,7 +192,9 @@ fun TripScreen() {
                 }
             }
         }
-        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Recent drives") {
+        if (fillDialog) DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Filled up") {
+            FillUpCard(imperial, onDone = { msg -> fillDialog = false; if (msg != null) fillMsg = msg })
+        } else DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Recent drives") {
             if (history.isEmpty()) Text("Each drive is saved here when the next one starts (10 min without data).",
                 fontSize = 12.sp, color = DashColors.Dim)
             val f = remember { SimpleDateFormat("EEE h:mm a", Locale.US) }
@@ -208,8 +213,39 @@ fun TripScreen() {
                     }
                 }
             }
-            Text("Fuel comes from airflow, so economy is an estimate.", fontSize = 10.sp, color = DashColors.Faint, maxLines = 2)
+            Text(fillMsg ?: if (cal.second > 0) "Fuel from airflow, calibrated ×%.2f from %d fill-up%s.".format(cal.first, cal.second, if (cal.second == 1) "" else "s")
+                else "Fuel comes from airflow, so economy is an estimate. Enter the pumped amount at a fill-up to calibrate it.",
+                fontSize = 10.sp, color = if (fillMsg != null) DashColors.Info else DashColors.Faint, maxLines = 3)
         }
+    }
+}
+
+/** Resets the fill-up trip; with the amount pumped it also calibrates the fuel estimate against the tank before. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.FillUpCard(imperial: Boolean, onDone: (String?) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val amount = text.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 && it < 40 }
+    val unit = if (imperial) "gallons" else "litres"
+    Text("Starts a new fill-up trip. Filled to the click? Enter the pumped amount to calibrate the fuel estimate.",
+        fontSize = 12.sp, color = DashColors.Dim)
+    androidx.compose.material3.OutlinedTextField(text, { text = it.take(6) }, singleLine = true,
+        placeholder = { Text("$unit (optional)", fontSize = 14.sp) }, modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done))
+    // Right under the field, so the buttons stay above the on-screen keyboard.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onDone(null) }, Modifier.weight(1f).height(40.dp)) { Text("Cancel", fontSize = 13.sp) }
+        androidx.compose.material3.Button(onClick = {
+            val litres = amount?.let { if (imperial) it / Units.L_TO_GAL else it }
+            val before = TripLog.cal.value
+            TripLog.filledUp(litres)   // the detailed result goes to the log
+            val after = TripLog.cal.value
+            onDone(when {
+                after.second > before.second -> "Fill-up saved. Fuel estimate calibrated ×%.2f (was ×%.2f).".format(after.first, before.first)
+                litres != null -> "Fill-up trip reset. The pumped amount wasn't used: the last tank was too short (25+ mi) or too far off the estimate."
+                else -> "Fill-up trip reset."
+            })
+        }, Modifier.weight(1f).height(40.dp)) { Text(if (amount != null) "Save" else "Reset trip", fontSize = 13.sp) }
     }
 }
 

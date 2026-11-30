@@ -65,3 +65,8 @@
   lines, all at 16:16-16:53 with the head unit's Bluetooth off (already fixed earlier: the loop now waits for BT).
   Link-lost lines are the head unit restarting BT (known). Connect failures now log the real cause (unwrapped) and
   "(Bluetooth is off)". Green.
+- 00:14 Fuel calibration: Trip → Since fill-up → "Filled up…" opens a card (in-page; an AlertDialog got the
+  wrong density and clipped its field) with an optional pumped amount. TripBook keeps the tank before each reset
+  (auto or manual) as lastTank; learn() = old × pumped/estimate, averaged over up to 5 tanks, only for tanks of 40+ km
+  and 8+ L within ±40%. ObdManager multiplies the fuel rate by it. Saved in trips.txt ("cal", "lasttank").
+  3 TripBookTest cases. Emulator: card, keypad, Save checked at 1024x600. Green.

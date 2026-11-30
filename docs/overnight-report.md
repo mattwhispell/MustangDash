@@ -17,6 +17,11 @@ This report is updated through the day (you asked for work to continue past 3:40
   couldn't fire. Now it streams the short list for 60 s, then one normal 15 s window, and repeats. It never swaps
   during a run, nor while you're stopped/creeping and armed (for up to 3 extra minutes), and it skips the 15 s
   tire read at stops while the page is open (unless it's 10 min overdue).
+- **Fuel economy calibration:** the mpg numbers are an estimate from airflow. Trip → Since fill-up → *Filled up…*
+  now asks (optionally) how many gallons you pumped. If you filled to the click, the app compares that with its
+  estimate for the tank you just refilled and corrects all future fuel/mpg numbers (averaged over up to 5 tanks;
+  ignored for tanks under 25 miles or more than 40% off). The footnote under Recent drives shows the factor. This
+  also works after the app spotted the fill-up by itself: just enter the gallons afterwards.
 - **Drive chart:** in Tools → Drives, tap a drive to see its speed (red) and rpm over the whole drive, plus
   duration, distance, top speed, peak rpm and max coolant. Tap Close (or the drive again) to go back. Checked on
   the emulator with your 20:37 drive rebuilt from the log: the 20:54 pull shows as a spike to 81 mph / 6,317 rpm.
@@ -85,7 +90,8 @@ This report is updated through the day (you asked for work to continue past 3:40
 6. Performance page, creep under 5 mph (it should say "Armed: rolling 5-60"), then accelerate to 60 where it's
    safe and legal: a 5-60 time should appear.
 7. After a drive: Tools → Drives → tap the drive. Does the chart look like the drive you just did?
-8. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
+8. Next fill-up: fill to the click, then Trip → Since fill-up → *Filled up…* and enter the gallons from the pump.
+9. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
 
 ## Needs your decision
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change

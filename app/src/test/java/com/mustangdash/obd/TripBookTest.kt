@@ -65,4 +65,42 @@ class TripBookTest {
         assertEquals(49.0, back.stopFuelPct!!, 0.001)
         assertTrue(TripBook.decode("garbage\nhist 1 2").history.isEmpty())
     }
+
+    /** A 100 km tank at 10 L/h and 60 km/h = 16.7 L estimated; the pump says 18.3 L, so the factor becomes ~1.1. */
+    @Test fun fillUpCalibratesFuelEstimate() {
+        val b = TripBook()
+        b.drive(t0, 100, 60.0, 10.0)
+        assertEquals(100.0, b.fill.distanceKm, 0.5)
+        b.filledUp(18.33)
+        assertEquals(1.1, b.calFactor, 0.01)
+        assertEquals(1, b.calCount)
+        assertTrue("new tank", b.fill.empty)
+        assertNull("each tank counts once", b.lastTank)
+        // Survives a save/restore.
+        val r = TripBook.decode(b.encode())
+        assertEquals(b.calFactor, r.calFactor, 1e-4)
+        assertEquals(1, r.calCount)
+    }
+
+    /** Auto-detected fill-up first, then the pumped amount entered: it's checked against the tank before the jump. */
+    @Test fun pumpedAmountAfterAutoDetectedFill() {
+        val b = TripBook()
+        var t = b.drive(t0, 100, 60.0, 10.0, fuel = 20.0)
+        t = b.drive(t, 1, 0.0, 1.0, fuel = 20.0)
+        b.add(t + 1_000, 1.0, 0.0, 1.0, 700.0, 95.0)   // fuel jumps while stopped
+        assertNotNull(b.lastTank)
+        assertTrue(b.fill.distanceKm < 0.1)
+        b.filledUp(16.0)   // close to the estimate: factor ~0.96
+        assertEquals(16.0 / b.calFactor, 16.0 / 0.96, 0.4)
+        assertEquals(1, b.calCount)
+    }
+
+    @Test fun implausibleOrShortTanksAreIgnored() {
+        assertNull(TripBook.learn(1.0, 0, 5.0, 6.0, 100.0))     // too little fuel
+        assertNull(TripBook.learn(1.0, 0, 20.0, 21.0, 20.0))    // too short
+        assertNull(TripBook.learn(1.0, 0, 20.0, 40.0, 300.0))   // pump says twice the estimate: a partial fill or typo
+        val (f, n) = TripBook.learn(1.2, 4, 40.0, 40.0, 400.0)!!
+        assertEquals((1.2 * 4 + 1.2) / 5, f, 1e-9)              // estimate already right with ×1.2: stays put
+        assertEquals(5, n)
+    }
 }

@@ -65,7 +65,36 @@ class TripBook(
     val history: MutableList<TripTotals> = mutableListOf(),
     /** Last fuel level (%) seen, to spot a fill-up (a jump of [FILL_JUMP_PCT] that shows up while stopped). */
     var stopFuelPct: Double? = null,
+    /** The fill-up trip as it was when it was last reset (the tank just refilled), for calibrating with the pump. */
+    var lastTank: TripTotals? = null,
+    /** Multiplies the airflow fuel estimate; learned from pumped amounts ([learn]). */
+    var calFactor: Double = 1.0,
+    var calCount: Int = 0,
 ) {
+    /** Starts a new fill-up trip, keeping the old one as [lastTank] if it covered some distance. */
+    fun newTank() {
+        if (fill.distanceKm >= 1.0) lastTank = fill
+        fill = TripTotals()
+    }
+
+    /**
+     * The pump put [actualL] litres in. With the fill-up trip just reset (auto-detected) it's checked against
+     * [lastTank]; otherwise the current fill-up trip is closed first. Returns what happened, for the screen and log.
+     */
+    fun filledUp(actualL: Double?): String {
+        if (fill.distanceKm >= 2.0 || lastTank == null) newTank()
+        val tank = lastTank
+        if (actualL == null) return "Fill-up trip reset"
+        if (tank == null) return "Fill-up trip reset; no earlier tank to compare the pumped amount with"
+        val r = learn(calFactor, calCount, tank.fuelL, actualL, tank.distanceKm)
+            ?: return "Fill-up trip reset. Pumped amount not used: needs a tank of 40+ km and 8+ L, within 40%% of the estimate (estimate was %.1f L)".format(Locale.US, tank.fuelL)
+        val before = calFactor
+        calFactor = r.first; calCount = r.second
+        lastTank = null   // each tank counts once
+        return "Fuel calibration ×%.3f → ×%.3f (pumped %.1f L, estimated %.1f L over %.0f km)".format(Locale.US, before, calFactor, actualL, tank.fuelL, tank.distanceKm)
+    }
+
+
     /** Returns a log line when something notable happened (new drive, fill-up). */
     fun add(now: Long, dtS: Double, kmh: Double, lph: Double?, rpm: Double, fuelPct: Double?): String? {
         var note: String? = null
@@ -75,7 +104,7 @@ class TripBook(
         if (fuelPct != null) {
             val before = stopFuelPct
             if (kmh < 1 && before != null && fuelPct - before >= FILL_JUMP_PCT) {
-                fill = TripTotals()
+                newTank()
                 note = listOfNotNull(note, "Fill-up detected (fuel %.0f%% → %.0f%%); fill-up trip reset".format(Locale.US, before, fuelPct)).joinToString("; ")
             }
             stopFuelPct = fuelPct
@@ -102,6 +131,8 @@ class TripBook(
         appendLine("fill ${fill.encode()}")
         appendLine("tripA ${tripA.encode()}")
         stopFuelPct?.let { appendLine("stopfuel %.2f".format(Locale.US, it)) }
+        lastTank?.let { appendLine("lasttank ${it.encode()}") }
+        appendLine("cal %.5f %d".format(Locale.US, calFactor, calCount))
         history.forEach { appendLine("hist ${it.encode()}") }
     }
 
@@ -109,6 +140,18 @@ class TripBook(
         const val NEW_DRIVE_GAP_MS = 10 * 60_000L
         const val FILL_JUMP_PCT = 15.0
         const val MAX_HISTORY = 20
+
+        /**
+         * New calibration from one tank: the factor that would have made the estimate match the pump, averaged
+         * with up to 4 earlier tanks. Null when the tank is too small to tell, or the result is implausible.
+         */
+        fun learn(oldFactor: Double, count: Int, estimatedL: Double, actualL: Double, km: Double): Pair<Double, Int>? {
+            if (estimatedL < 8 || actualL < 8 || km < 40) return null
+            val measured = oldFactor * actualL / estimatedL
+            if (actualL / estimatedL !in 0.6..1.4 || measured !in 0.5..2.0) return null
+            val w = minOf(count, 4)
+            return (oldFactor * w + measured) / (w + 1) to count + 1
+        }
 
         fun decode(text: String): TripBook {
             val b = TripBook()
@@ -122,6 +165,11 @@ class TripBook(
                     "tripA" -> TripTotals.decode(rest)?.let { b.tripA = it }
                     "stopfuel" -> b.stopFuelPct = rest.trim().toDoubleOrNull()
                     "hist" -> TripTotals.decode(rest)?.let { b.history += it }
+                    "lasttank" -> b.lastTank = TripTotals.decode(rest)
+                    "cal" -> rest.trim().split(" ").let { p ->
+                        p.getOrNull(0)?.toDoubleOrNull()?.takeIf { it in 0.5..2.0 }?.let { b.calFactor = it }
+                        p.getOrNull(1)?.toIntOrNull()?.let { b.calCount = it }
+                    }
                 }
             }
             return b
@@ -152,6 +200,7 @@ object TripLog {
             synchronized(book) {
                 book.drive = b.drive; book.fill = b.fill; book.tripA = b.tripA; book.stopFuelPct = b.stopFuelPct
                 book.history.clear(); book.history += b.history
+                book.lastTank = b.lastTank; book.calFactor = b.calFactor; book.calCount = b.calCount
             }
         } catch (_: Throwable) {}
         publish()
@@ -180,7 +229,20 @@ object TripLog {
     }
 
     fun resetTripA() = mutate { it.tripA = TripTotals() }
-    fun resetFill() = mutate { it.fill = TripTotals(); LogStore.write("Fill-up trip reset by hand") }
+    fun resetFill() = mutate { it.newTank(); LogStore.write("Fill-up trip reset by hand") }
+
+    /** Fuel calibration: (factor, number of tanks it's learned from). The airflow fuel estimate is multiplied by it. */
+    private val _cal = MutableStateFlow(1.0 to 0)
+    val cal: StateFlow<Pair<Double, Int>> = _cal.asStateFlow()
+    val fuelFactor: Double get() = _cal.value.first
+
+    /** "Filled up" with an optional pumped amount in litres. Returns a one-line result for the screen. */
+    fun filledUp(actualL: Double?): String {
+        var msg = ""
+        mutate { msg = it.filledUp(actualL) }
+        LogStore.write("Filled up: $msg")
+        return msg
+    }
 
     private fun mutate(f: (TripBook) -> Unit) {
         synchronized(book) { f(book) }
@@ -189,6 +251,7 @@ object TripLog {
 
     private fun publish() = synchronized(book) {
         _drive.value = book.drive; _fill.value = book.fill; _tripA.value = book.tripA; _history.value = book.history.toList()
+        _cal.value = book.calFactor to book.calCount
     }
 
     private fun save(now: Long) {

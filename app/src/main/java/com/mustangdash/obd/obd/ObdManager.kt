@@ -1178,7 +1178,8 @@ object ObdManager {
         val v = _values.value
         val speed = v["speed"] ?: 0.0
         val maf = v["maf"]
-        val lph = v["fuelrate"] ?: maf?.let { it / 14.7 / 745.0 * 3600.0 }   // g/s air -> L/h gasoline
+        // g/s air -> L/h gasoline, times the factor learned from pumped amounts (Trip page "Filled up").
+        val lph = (v["fuelrate"] ?: maf?.let { it / 14.7 / 745.0 * 3600.0 })?.let { it * TripLog.fuelFactor }
         if (lph != null) {
             putValue(Derived.FUEL_LPH, lph)
             if (speed > 3) putValue(Derived.ECONOMY, lph / speed * 100.0)
