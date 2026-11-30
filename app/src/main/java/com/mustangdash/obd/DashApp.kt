@@ -24,6 +24,7 @@ class DashApp : Application() {
         McuTap.start(this)      // passive CAN box listener (Dynavin only; no-op elsewhere)
         Motion.start(this)      // GPS / accelerometer for the Performance and Vehicle pages
         ClimateControl.init(this)
+        com.mustangdash.obd.warn.Warnings.init(this)   // over-temp / voltage / tire / check-engine alerts
         // Debug builds: record the CAN box every session and run the probe now and then; all of it is
         // mirrored to the USB stick by LogStore.
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {

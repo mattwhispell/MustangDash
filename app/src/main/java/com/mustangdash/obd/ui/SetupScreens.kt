@@ -57,6 +57,7 @@ import com.mustangdash.obd.obd.ConnState
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.probe.HeadUnitProbe
 import com.mustangdash.obd.probe.McuTap
+import com.mustangdash.obd.warn.Warnings
 
 // ------------------------------------------------------------------------------ Settings
 
@@ -114,6 +115,7 @@ fun SettingsScreen(onRequestPermissions: () -> Unit) {
                     "coolant float on top. Wireless CarPlay turns the head unit's Bluetooth off, so the adapter " +
                     "only stays connected with wired CarPlay.", fontSize = 12.sp, color = DashColors.Dim)
             }
+            AlertsCard(imperial)
             WinterCard()
             DashCard(Modifier.fillMaxWidth(), title = "Connection help") {
                 OutlinedButton(onClick = { ObdManager.restartBluetooth() }, Modifier.fillMaxWidth()) { Text("Restart Bluetooth") }
@@ -138,6 +140,39 @@ fun SettingsScreen(onRequestPermissions: () -> Unit) {
                     "also works. Tools → Terminal shows every exchange.", fontSize = 12.sp, color = DashColors.Dim)
             }
         }
+    }
+}
+
+@Composable
+private fun AlertsCard(imperial: Boolean) {
+    val s by Warnings.settings.collectAsState()
+    fun temp(f: Int) = if (imperial) "$f°F" else "%.0f°C".format((f - 32) * 5 / 9.0)
+    DashCard(Modifier.fillMaxWidth(), title = "Warnings and shift light") {
+        SwitchRow("Warning banner on every page", s.enabled) { v -> Warnings.update { it.copy(enabled = v) } }
+        SwitchRow("Chime", s.chime) { v -> Warnings.update { it.copy(chime = v) } }
+        StepperRow("Coolant hotter than", temp(s.coolantF),
+            onMinus = { Warnings.update { it.copy(coolantF = (it.coolantF - 2).coerceAtLeast(200)) } },
+            onPlus = { Warnings.update { it.copy(coolantF = (it.coolantF + 2).coerceAtMost(260)) } })
+        StepperRow("Transmission hotter than", temp(s.transF),
+            onMinus = { Warnings.update { it.copy(transF = (it.transF - 2).coerceAtLeast(180)) } },
+            onPlus = { Warnings.update { it.copy(transF = (it.transF + 2).coerceAtMost(280)) } })
+        StepperRow("Battery below (engine running)", "%.1f V".format(s.voltLow),
+            onMinus = { Warnings.update { it.copy(voltLow = ((it.voltLow * 10).toInt() - 1).coerceAtLeast(110) / 10.0) } },
+            onPlus = { Warnings.update { it.copy(voltLow = ((it.voltLow * 10).toInt() + 1).coerceAtMost(135) / 10.0) } })
+        StepperRow("Battery above", "%.1f V".format(s.voltHigh),
+            onMinus = { Warnings.update { it.copy(voltHigh = ((it.voltHigh * 10).toInt() - 1).coerceAtLeast(145) / 10.0) } },
+            onPlus = { Warnings.update { it.copy(voltHigh = ((it.voltHigh * 10).toInt() + 1).coerceAtMost(165) / 10.0) } })
+        StepperRow("Tire below", if (imperial) "${s.tireLowPsi} psi" else "%.0f kPa".format(s.tireLowPsi * 6.894757),
+            onMinus = { Warnings.update { it.copy(tireLowPsi = (it.tireLowPsi - 1).coerceAtLeast(15)) } },
+            onPlus = { Warnings.update { it.copy(tireLowPsi = (it.tireLowPsi + 1).coerceAtMost(40)) } })
+        SwitchRow("Check-engine light", s.mil) { v -> Warnings.update { it.copy(mil = v) } }
+        SwitchRow("Shift light on the tach", s.shiftLight) { v -> Warnings.update { it.copy(shiftLight = v) } }
+        StepperRow("Shift at", "%,d rpm".format(s.shiftRpm),
+            onMinus = { Warnings.update { it.copy(shiftRpm = (it.shiftRpm - 250).coerceAtLeast(2500)) } },
+            onPlus = { Warnings.update { it.copy(shiftRpm = (it.shiftRpm + 250).coerceAtMost(7000)) } })
+        SwitchRow("Dim at night (headlights on)", s.nightDim) { v -> Warnings.update { it.copy(nightDim = v) } }
+        Text("Tap a warning to hide it for 10 minutes. Tire pressures are read every 5 minutes while stopped.",
+            fontSize = 11.sp, color = DashColors.Faint)
     }
 }
 

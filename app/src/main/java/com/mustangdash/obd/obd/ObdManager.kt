@@ -988,6 +988,12 @@ object ObdManager {
         val rr = if (lf == null) null else psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_RR))
         val tft = d.serviceValue(InnovaProtocol.ITEM_TRANS_TEMP)?.let { it / 16.0 }?.takeIf { it in -40.0..160.0 }
         tft?.let { putValue("ford_tft", it) }
+        // Check-engine light (PID 01 byte A bit 7), so the warning banner notices a new MIL without a code read.
+        d.readOnce(0x01)?.takeIf { it.isNotEmpty() }?.let { a ->
+            val mil = a[0] and 0x80 != 0
+            if (_diag.value.milOn != mil) log("Check-engine light ${if (mil) "ON" else "off"} (${a[0] and 0x7F} stored codes)")
+            _diag.update { it.copy(milOn = mil, storedCount = a[0] and 0x7F) }
+        }
         val got = listOfNotNull(lf, rf, lr, rr).isNotEmpty()
         _tires.update {
             if (got) TireState(lf, rf, lr, rr, System.currentTimeMillis(), false, "OK")

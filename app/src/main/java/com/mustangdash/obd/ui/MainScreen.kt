@@ -41,6 +41,8 @@ import com.mustangdash.obd.motion.Motion
 import com.mustangdash.obd.obd.ConnState
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.probe.CarBus
+import com.mustangdash.obd.warn.Warning
+import com.mustangdash.obd.warn.Warnings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -75,7 +77,9 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
                 } else pageIdx = p.ordinal
             }
             Column(Modifier.fillMaxSize()) {
-                TopBar(page.title)
+                // An active warning takes the top bar's place, so no page loses height.
+                val warns by Warnings.active.collectAsState()
+                if (warns.isNotEmpty()) WarningBanner(warns) else TopBar(page.title)
                 Box(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp)) {
                     when (page) {
                         Page.DRIVE -> DriveScreen()
@@ -118,6 +122,27 @@ private fun Rail(selected: Page, onSelect: (Page) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WarningBanner(warns: List<Warning>) {
+    val w = warns.first()
+    // Critical ones blink slowly so they're seen out of the corner of an eye.
+    var on by remember { mutableStateOf(true) }
+    LaunchedEffect(w.critical) { while (w.critical) { delay(600); on = !on }; on = true }
+    val bg = if (w.critical) (if (on) DashColors.Bad else DashColors.AccentDeep) else DashColors.Warn
+    Row(
+        Modifier.fillMaxWidth().height(34.dp).background(bg).clickable { Warnings.snoozeAll() }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("⚠  " + w.title.uppercase(), fontSize = 16.sp, letterSpacing = 1.5.sp, fontFamily = DashFonts.Condensed,
+            fontWeight = FontWeight.Bold, color = DashColors.Bg, maxLines = 1)
+        Text(w.detail, fontSize = 15.sp, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold, color = DashColors.Bg,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (warns.size > 1) Text("+${warns.size - 1} more", fontSize = 13.sp, color = DashColors.Bg, fontWeight = FontWeight.Bold)
+        Text("Tap to hide 10 min", fontSize = 11.sp, color = DashColors.Bg.copy(alpha = 0.75f), maxLines = 1)
     }
 }
 

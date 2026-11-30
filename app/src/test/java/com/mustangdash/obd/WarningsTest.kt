@@ -1,0 +1,53 @@
+package com.mustangdash.obd
+
+import com.mustangdash.obd.obd.TireState
+import com.mustangdash.obd.warn.WarnSettings
+import com.mustangdash.obd.warn.Warning
+import com.mustangdash.obd.warn.WarningDebouncer
+import com.mustangdash.obd.warn.WarningRules
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WarningsTest {
+    private val s = WarnSettings()
+    private fun ids(v: Map<String, Double>, tires: TireState? = null, mil: Boolean? = null) =
+        WarningRules.evaluate(v, tires, mil, s, imperial = true).map { it.id }
+
+    @Test fun normalDriveFromTheLogsIsQuiet() {
+        // Values seen on the car 2026-11-29: coolant 92 °C, trans 81 °C, 14.1 V running, tires 35/38/35/35.
+        val v = mapOf("coolant" to 92.0, "ford_tft" to 81.0, "rpm" to 800.0, "ecuvolt" to 14.1)
+        assertTrue(ids(v, TireState(35.5, 38.0, 34.8, 34.5), mil = false).isEmpty())
+    }
+
+    @Test fun eachRuleFires() {
+        assertEquals(listOf("coolant"), ids(mapOf("coolant" to 114.0)))           // 237 °F
+        assertEquals(listOf("trans"), ids(mapOf("ford_tft" to 117.0)))           // 243 °F
+        assertEquals(listOf("volt_low"), ids(mapOf("rpm" to 750.0, "ecuvolt" to 12.1)))
+        assertTrue(ids(mapOf("rpm" to 0.0, "ecuvolt" to 12.1)).isEmpty())          // engine off: 12.1 V is normal
+        assertEquals(listOf("volt_high"), ids(mapOf("ecuvolt" to 15.6)))
+        assertEquals(listOf("tire"), ids(emptyMap(), TireState(35.0, 26.0, 35.0, 35.0)))
+        assertEquals(listOf("mil"), ids(emptyMap(), mil = true))
+        assertTrue(WarningRules.evaluate(mapOf("coolant" to 130.0), null, true, s.copy(enabled = false), true).isEmpty())
+    }
+
+    @Test fun tireDetailAndSeverity() {
+        val w = WarningRules.evaluate(emptyMap(), TireState(20.0, 27.0, 35.0, 35.0), null, s, true).single()
+        assertEquals("LF 20 psi, RF 27 psi", w.detail)
+        assertTrue(w.critical)   // 20 < 28 - 6
+    }
+
+    @Test fun debounce() {
+        val d = WarningDebouncer()
+        val hot = listOf(Warning("coolant", "Engine hot", "Coolant 236°F", true))
+        assertTrue(d.update(0, hot).isEmpty())            // must last 3 s
+        assertTrue(d.update(1_000, emptyList()).isEmpty())
+        assertTrue(d.update(2_000, hot).isEmpty())         // restarted
+        assertTrue(d.update(4_000, hot).isEmpty())
+        assertEquals(1, d.update(5_000, hot).size)
+        assertEquals(1, d.update(8_000, emptyList()).size) // stays 5 s after it clears
+        assertTrue(d.update(10_000, emptyList()).isEmpty())
+        // Tire / check-engine come from one-off reads: shown at once.
+        assertEquals(1, d.update(11_000, listOf(Warning("tire", "Tire pressure low", "LF 25 psi", false))).size)
+    }
+}

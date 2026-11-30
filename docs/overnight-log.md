@@ -7,3 +7,13 @@
 - 22:51 Module scan fix (from the 22:00 log): modules 02/1F lost their reply tails, shifting all later answers.
   Innova.kt: InnovaParser.flushStalled + 250 ms poll in request(); moduleCodes keeps late reports (takeLateReports),
   ObdManager merges them. New ModuleScanReplayTest (2). docs/innova-protocol.md updated. Tests green.
+- 22:57 Connect fixes (from the 22:04/22:07 log): device list no longer re-sorts by RSSI (a tap hit a phone),
+  each connect logs its cause, a new connect waits for the old loop and aborts its pending SPP socket. Built, tests green.
+- 22:57 Backlog 2 (replay): tools/log_extract.py + DriveReplayTest (runs with MUSTANGDASH_REPLAY_DIR). Found:
+  G-meter was dead on the car (speed only every ~0.76 s; fit needed 4 pts/1.5 s). Fixed fit; replay peak 0.41 g on the
+  20:54 WOT pull (4→131 km/h), 0.15-0.29 g normal driving. MotionRealDriveTest pins it. Gear estimate looks physically
+  right (5th at ~48 km/h/850 rpm is real lugging; 1st to 68 km/h at 6100 rpm on the WOT pull). No 0-60 in the logs: the
+  only hard pull was a rolling start right after a 3 s list-swap gap.
+- 22:57 Found: the HT500 drops duplicate PIDs in a stream list (all fast PIDs ~1097 values each), so "repeated
+  RPM/speed" did nothing. Removed that mode. New Performance focus (Performance page open → list 0C 0D 11 10, no swaps,
+  no tire reads) + "Stop fully to arm / Armed" hint (backlog 8). Emulator 1024x600 checked. Untested on the car.
