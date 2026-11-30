@@ -98,3 +98,9 @@
   Ideas for the next session: (1) climate decode once a recording with climate presses exists (still blocked);
   (2) the next car logs: look for 'Run:' lines and check 0-60 start refinement on a real launch; check gear '–' while braking;
   (3) an app-side oil-change reminder only if the owner wants it (no odometer from the HT500, see report decisions).
+- 02:46 Session 5 (pick-up 02:45) start. Lock taken. No new car logs on E: (newest 22:13). Note: session 4's log times run ~1 h ahead of its commit times (head-unit clock?); from here PC time (EST).
+- 02:47 PidDecodeTest (6 cases): fast-PID formulas, signed EVAP/trans temp (below freezing), offsets, short replies give null for every PID, request shape, DTC descriptions incl. module '-xx' suffix. No code change needed. Green (73 tests).
+- 02:49 Power-off warning (PREQB_POWEROFF/QB_POWEROFF) now saves trips.txt (TripLog.saveNow) and flushes the drive CSV (DriveRecorder.flushNow, ≤1 s) before the USB copy; they were every 30 s / 5 s, so the end of each drive could be lost. Receivers use ContextCompat RECEIVER_EXPORTED (on API 34 they silently failed to register; the head unit's 8.1 was fine) and log a failure. Emulator: broadcast → 'Head unit powering down' logged, trips.txt rewritten, no crash. Green.
+- 02:50 Trip page: the first tab reads 'Last drive' when the saved drive ended 10+ min ago (it only closes when new data arrives, so after every restart it showed the previous drive as 'This drive'). Emulator 1024x600 with a planted 1 h old drive: 'Last drive' shown. Green.
+- 02:51 800x480/160: Setup's warning rows (incl. session 4's 'Fuel below') fit; the label wraps to two lines, nothing clipped.
+- 02:52 Rolling wrap-up #8: report (03:00 status, checklist 14), HANDOFF; build + 73 tests green; APK to E:; pushed.

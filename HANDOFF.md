@@ -38,6 +38,8 @@
    (`TripBook.rangeKm`, 16 gal tank); best 0-60 / 5-60 saved in prefs (`Motion.loadBests`), every run logged ("Run: ...").
    Session 4: range in the Drive page fuel tile, "Fuel low" warning (Setup → Fuel below, default 10%), MotionBestsTest; 0-60 start from the first two moving samples (`Motion.refineLaunch`, only if the first is 3+ km/h);
    gear drops the held gear when rpm/km/h jumps well above it.
+   Session 5: power-off broadcast saves trips (`TripLog.saveNow`) and flushes the drive CSV (`DriveRecorder.flushNow`)
+   before the USB copy; quick-boot receivers registered exported; Trip tab says "Last drive" for a stale drive; PidDecodeTest.
    Replay car logs: `tools/log_extract.py` → CSVs, then `MUSTANGDASH_REPLAY_DIR=<dir> ./gradlew testDebugUnitTest --tests '*DriveReplayTest*'`.
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
    Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.

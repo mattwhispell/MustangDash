@@ -4,6 +4,19 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
+## Status as of 03:00 (session 5)
+
+- **Nothing lost at power-off:** when the head unit announces it's shutting down, the app now saves the trip
+  totals and writes out the last rows of the drive recording *before* it copies the logs to the USB stick. Before,
+  the trip file was saved every 30 s and the drive file every 5 s, so the end of each drive could go missing.
+  Checked on the emulator by sending the same shutdown signal: logged, trip file rewritten, no crash.
+- **Trip page:** the first tab says "Last drive" (instead of "This drive") when the saved drive ended more than
+  10 minutes ago, which is what you'll see right after starting the car until new data arrives.
+- New test for the OBD formulas (rpm, speed, temps, fuel trims, voltage, cold-weather trans temp below freezing,
+  short replies) and the trouble-code names: all were already right, nothing changed. 73 tests pass.
+- Setup's warning settings checked on the small 800x480 screen: they fit.
+- Still no new car logs on the USB stick (newest 22:13 last night), so the climate decode is still waiting.
+
 ## Status as of 02:50 (session 4)
 
 - **Range on the Drive page:** the fuel tile's label now reads e.g. "FUEL · 339 MI" (the same number as the Trip
@@ -141,6 +154,8 @@ This report is updated through the day (you asked for work to continue past 3:40
 12. Let the tank run under 10% (or set Setup → Fuel below to 25% when you're near a quarter tank): a "Fuel low"
     banner with the miles left should show, and the Drive page fuel tile should show the range.
 13. With front defrost already on, start the car with winter mode on: does it switch defrost off? (see above)
+14. Turn the car off at the end of a drive, then check the USB stick: the newest `drives/` CSV should run right up
+    to the moment you switched off, and the session log should end with "Head unit powering down".
 
 ## Needs your decision
 - HT500 command `01` is decoded as the freeze-frame read (RepairSolutions2 sends it), which would let the Codes
