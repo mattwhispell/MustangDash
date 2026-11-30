@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.sqrt
+import java.util.Locale
 
 /** Run timers, all in seconds; speeds in mph because that's how the car is driven here. */
 data class Timers(
@@ -86,6 +87,8 @@ object Motion {
 
     private var started = false
     private var demo = false
+    /** Saved best times (the head unit force-stops the app at every power-off). */
+    private var prefs: android.content.SharedPreferences? = null
 
     // OBD speed history: elapsed ms, m/s
     private val speeds = ArrayDeque<Pair<Long, Double>>()
@@ -103,6 +106,7 @@ object Motion {
     fun start(ctx: Context) {
         if (started) return
         started = true
+        loadBests(ctx.getSharedPreferences("ui", 0))
         val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val all = sm.getSensorList(Sensor.TYPE_ALL)
         LogStore.write("Sensors (${all.size}): " + all.joinToString { "${it.type}:${it.name}" })
@@ -319,6 +323,35 @@ object Motion {
         _state.value = MotionState()
     }
 
+    private fun loadBests(p: android.content.SharedPreferences) {
+        prefs = p
+        fun best(k: String) = p.getFloat(k, -1f).takeIf { it > 0 }?.toDouble()
+        _state.update { it.copy(timers = it.timers.copy(best0to60 = best(BEST_0_60), best5to60 = best(BEST_5_60))) }
+    }
+
+    /** Forgets the saved best 0-60 and 5-60. */
+    fun resetBests() {
+        _state.update { it.copy(timers = it.timers.copy(best0to60 = null, best5to60 = null)) }
+        prefs?.edit()?.remove(BEST_0_60)?.remove(BEST_5_60)?.apply()
+        LogStore.write("Best run times cleared")
+    }
+
+    /** Logs each finished run and saves a new best. */
+    private fun noteRuns(old: Timers, t: Timers) {
+        fun new(a: Double?, b: Double?) = b != null && b != a
+        if (new(old.zeroTo60, t.zeroTo60)) LogStore.write("Run: 0-60 mph %.2f s (0-30 %s)".format(Locale.US, t.zeroTo60,
+            t.zeroTo30?.let { "%.2f s".format(Locale.US, it) } ?: "-"))
+        if (new(old.fiveTo60, t.fiveTo60)) LogStore.write("Run: 5-60 mph rolling %.2f s".format(Locale.US, t.fiveTo60))
+        if (new(old.sixtyTo0, t.sixtyTo0)) LogStore.write("Run: 60-0 mph %.2f s".format(Locale.US, t.sixtyTo0))
+        if (new(old.quarterEt, t.quarterEt)) LogStore.write("Run: quarter mile %.2f s @ %.0f mph".format(Locale.US, t.quarterEt, t.quarterTrapMph ?: 0.0))
+        if (t.best0to60 != old.best0to60 || t.best5to60 != old.best5to60) {
+            prefs?.edit()?.putFloat(BEST_0_60, t.best0to60?.toFloat() ?: -1f)?.putFloat(BEST_5_60, t.best5to60?.toFloat() ?: -1f)?.apply()
+        }
+    }
+
+    private const val BEST_0_60 = "best_0_60"
+    private const val BEST_5_60 = "best_5_60"
+
     fun resetPeaks() = _state.update { it.copy(peakAccel = 0.0, peakBrake = 0.0, peakLat = 0.0, timers = Timers(best0to60 = it.timers.best0to60, best5to60 = it.timers.best5to60)) }
 
     // ---------------------------------------------------------------- timers
@@ -415,6 +448,7 @@ object Motion {
         if (launchAt == null && roll != null) t = t.copy(running = "5-60 · %.1f s".format((now - roll) / 1000.0))
         else if (launchAt == null && t.running?.startsWith("5-60") == true) t = t.copy(running = null)
         t = t.copy(armed = stoppedAt != null && launchAt == null, rollArmed = rollArmed && stoppedAt == null)
+        noteRuns(_state.value.timers, t)
         _state.update { it.copy(timers = t) }
     }
 

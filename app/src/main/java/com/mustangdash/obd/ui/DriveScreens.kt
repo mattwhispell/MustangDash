@@ -17,7 +17,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -175,7 +179,12 @@ fun PerformanceScreen() {
                 Text(hint, fontSize = 12.sp, maxLines = 1,
                     color = if (t.armed || t.rollArmed || t.running != null) DashColors.Accent else DashColors.Faint,
                     modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { Motion.resetPeaks() }, Modifier.fillMaxWidth().height(36.dp)) { Text("Reset", fontSize = 13.sp) }
+                // Best times are saved; a second tap within 4 s clears them too.
+                var askBests by remember { mutableStateOf(false) }
+                LaunchedEffect(askBests) { if (askBests) { kotlinx.coroutines.delay(4_000); askBests = false } }
+                OutlinedButton(onClick = {
+                    if (askBests) { Motion.resetBests(); askBests = false } else { Motion.resetPeaks(); askBests = true }
+                }, Modifier.fillMaxWidth().height(36.dp)) { Text(if (askBests) "Clear bests too?" else "Reset", fontSize = 13.sp, maxLines = 1) }
             }
         }
     }
