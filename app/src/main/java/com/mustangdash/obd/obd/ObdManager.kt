@@ -292,8 +292,12 @@ object ObdManager {
         }
     }
 
+    /**
+     * OBD-looking names first, otherwise in the order they were found. Not by signal strength: rows that
+     * re-sort mid-discovery move under the user's finger (22:04 on the car a tap meant for OBDII hit a phone).
+     */
     private fun sortDevices(c: Collection<FoundDevice>) =
-        c.sortedWith(compareByDescending<FoundDevice> { it.looksLikeObd }.thenByDescending { it.rssi ?: -999 })
+        c.sortedWith(compareByDescending<FoundDevice> { it.looksLikeObd })
 
     private fun onDeviceFound(d: BluetoothDevice, advName: String?, rssi: Int?, viaBle: Boolean) {
         val name = advName ?: d.name ?: return  // skip nameless beacons
@@ -457,7 +461,7 @@ object ObdManager {
 
     private fun autoStartOrScan() {
         val saved = savedAddress
-        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true)) else startScan()
+        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true), why = "after Bluetooth restart") else startScan()
     }
 
     /** Connect without scanning, e.g. with an address read off a phone BLE scanner app. */
@@ -467,8 +471,7 @@ object ObdManager {
             log("'$address' isn't a Bluetooth address (format AA:BB:CC:DD:EE:FF)")
             return false
         }
-        log("Manual connect to $addr")
-        connect(addr, preferBle = true)
+        connect(addr, preferBle = true, why = "typed address")
         return true
     }
 
@@ -478,7 +481,7 @@ object ObdManager {
         val want = if (saved != null) d.address == saved else name.equals("OBDII", true)
         if (want && (_state.value is ConnState.Idle || _state.value is ConnState.Failed) && !userDisconnected) {
             stopScan()
-            connect(d.address, preferBle = true)
+            connect(d.address, preferBle = true, why = "auto: found $name")
         }
     }
 
@@ -488,16 +491,25 @@ object ObdManager {
     fun autoStart() {
         if (_state.value !is ConnState.Idle) return
         val saved = savedAddress
-        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true)) else startScan()
+        if (saved != null) connect(saved, preferBle = prefs.getBoolean("ble", true), why = "auto: last adapter") else startScan()
     }
 
-    fun connect(address: String, preferBle: Boolean) {
+    /** The transport of a connect attempt still in progress (closed when a new connect starts). */
+    @Volatile private var connecting: ObdTransport? = null
+
+    /** [why] goes to the log, so a stray connect (e.g. to a phone) can be traced to its cause. */
+    fun connect(address: String, preferBle: Boolean, why: String = "picked in Setup") {
         val a = btAdapter ?: run { _state.value = ConnState.Failed("No Bluetooth on this device"); return }
         userDisconnected = false
-        sessionJob?.cancel()
+        val old = sessionJob
+        old?.cancel()
+        connecting?.close()   // a blocking SPP connect only ends when its socket closes
         transport?.close()
         stopScan()
+        log("Connect to $address ($why)")
         sessionJob = scope.launch {
+            // Never run two connect loops at once (22:07 on the car: two loops paged the adapter together).
+            old?.join()
             val device = a.getRemoteDevice(address)
             val order = when {
                 !hasBle -> listOf(false)
@@ -523,6 +535,7 @@ object ObdManager {
                 for (ble in order) {
                     _state.value = ConnState.Connecting(if (ble) "Connecting (BLE)…" else "Connecting (Classic)…")
                     val t: ObdTransport = if (ble) BleTransport(appContext, device, ::log) else ClassicTransport(a, device, ::log)
+                    connecting = t
                     try {
                         t.connect()
                     } catch (e: TimeoutCancellationException) {
@@ -536,6 +549,7 @@ object ObdManager {
                         t.close()
                         continue
                     }
+                    connecting = null
                     transport = t
                     prefs.edit().putString("addr", address).putBoolean("ble", ble).apply()
                     linked = true
@@ -566,6 +580,8 @@ object ObdManager {
     fun disconnect() {
         userDisconnected = true
         sessionJob?.cancel()
+        connecting?.close()
+        connecting = null
         transport?.close()
         transport = null
         elm = null

@@ -30,15 +30,22 @@ class ClassicTransport(
         closedByUs = false
         adapter.cancelDiscovery()
         log("SPP: connecting to ${device.name ?: "?"} (${device.address})")
+        // The socket is published before connect() so close() can abort a connect that is still paging.
+        fun open(s: BluetoothSocket): BluetoothSocket {
+            socket = s
+            if (closedByUs) { try { s.close() } catch (_: IOException) {}; throw IOException("connect cancelled") }
+            s.connect()
+            return s
+        }
         val s = try {
-            device.createRfcommSocketToServiceRecord(SPP).also { it.connect() }
+            open(device.createRfcommSocketToServiceRecord(SPP))
         } catch (e: IOException) {
+            if (closedByUs) throw e
             // Some clones only answer on channel 1 via the hidden API.
             log("SPP: standard connect failed (${e.message}), trying channel 1")
             val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-            (m.invoke(device, 1) as BluetoothSocket).also { it.connect() }
+            open(m.invoke(device, 1) as BluetoothSocket)
         }
-        socket = s
         log("SPP: connected")
         val t0 = System.currentTimeMillis()
         thread(name = "spp-reader", isDaemon = true) {
