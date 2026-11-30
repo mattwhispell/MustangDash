@@ -108,3 +108,9 @@
 - 02:54 Found in the car logs: coolant (PID 05) streamed only every ~3 min (16:44:43 → 16:47:23 → 16:50:21; 31 slow PIDs, 3 per 15 s window), ~13 min with Performance open (warnings ignore >6 min). StreamPlan.PRIORITY_SLOW (05, 42): one slow slot alternates them every normal window (~30 s apart), two slots rotate the other ~29 (~4 min). List length unchanged (HT500 splits ~10 values/s over the list), so RPM/speed rate unchanged. Fuel level counts for fuel-low up to 30 min old. StreamPlanTest (3 new/changed), WarningsTest. Green (76 tests). Untested on the car: check 'Stream window' lines show 05/42 alternating and the rate stays ~10/s.
 - 02:55 Car logs: service reads take 15.9-31.7 s (first tire item up to 12 s, others ~3 s, trans 3-8 s); the 10-min-overdue one runs while moving, freezing the gauges that long. Now the moving read is trans temp + MIL only ('Trans check while moving' log line), tires wait for the next stop (nextServiceAt = now); requested reads keep tires. StreamPlan.serviceReadsTires + test; readMil split out. Green. Untested on the car.
 - 02:56 Rolling wrap-up #9: report (stream/coolant, highway freeze, trans warning; checklist 14-15), HANDOFF; build + 77 tests green; APK to E:; pushed.
+- 02:56 End of session 5. Build + 77 tests green, pushed, APK on E: (checked it contains this session's code). Lock released.
+  Ideas for the next session: (1) climate decode once a recording with climate presses exists (still blocked);
+  (2) Drive page tiles could dim a value that is old (e.g. intake air ~4 min between readings) — maybe show its age;
+  (3) the ELM327 polling path (ObdManager ~line 1100, not used with the HT500) still rotates slow PIDs 2 at a time
+  without the coolant/voltage priority; align it with StreamPlan.slowPicks if it's ever used;
+  (4) next car logs: check 'Stream window' lists alternate 05/42 at ~10 values/s, and 'Trans check while moving' times.
