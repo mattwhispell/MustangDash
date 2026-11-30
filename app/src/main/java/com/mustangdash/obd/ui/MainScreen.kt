@@ -1,95 +1,120 @@
 package com.mustangdash.obd.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mustangdash.obd.carplay.CarPlay
+import com.mustangdash.obd.motion.Motion
 import com.mustangdash.obd.obd.ConnState
 import com.mustangdash.obd.obd.ObdManager
+import com.mustangdash.obd.probe.CarBus
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private data class Tab(val label: String, val icon: ImageVector)
-
-private val TABS = listOf(
-    Tab("Dash", Icons.Filled.Home),
-    Tab("Data", Icons.AutoMirrored.Filled.List),
-    Tab("Codes", Icons.Filled.Warning),
-    Tab("Trip", Icons.Filled.Place),
-    Tab("Connect", Icons.Filled.Settings),
-    Tab("Terminal", Icons.Filled.Build),
-    Tab("Probe", Icons.Filled.Search),
-)
+private enum class Page(val title: String, val label: String, val icon: NavIcon) {
+    DRIVE("Drive", "Drive", NavIcon.DRIVE),
+    PERF("Performance", "Perf", NavIcon.PERF),
+    ENGINE("Engine", "Engine", NavIcon.ENGINE),
+    TRIP("Trip computer", "Trip", NavIcon.TRIP),
+    CAR("Vehicle", "Vehicle", NavIcon.CAR),
+    CODES("Diagnostics", "Codes", NavIcon.CODES),
+    CARPLAY("CarPlay", "CarPlay", NavIcon.CARPLAY),
+    SETTINGS("Settings", "Setup", NavIcon.SETTINGS),
+    TOOLS("Tools", "Tools", NavIcon.TOOLS),
+}
 
 @Composable
 fun MainScreen(onRequestPermissions: () -> Unit) {
-    val state by ObdManager.state.collectAsState()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var pageIdx by rememberSaveable { mutableIntStateOf(0) }
+    val page = Page.entries[pageIdx]
+    val ctx = LocalContext.current
+    val snack = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
-    Row(Modifier.fillMaxSize().background(DashColors.Bg)) {
-        NavigationRail(containerColor = DashColors.Panel, modifier = Modifier.fillMaxHeight()) {
-          // Scrollable so all tabs stay reachable on short 600px head-unit screens.
-          Column(Modifier.verticalScroll(rememberScrollState())) {
-            TABS.forEachIndexed { i, t ->
-                NavigationRailItem(
-                    selected = tab == i,
-                    onClick = { tab = i },
-                    icon = { Icon(t.icon, contentDescription = t.label) },
-                    label = { Text(t.label, fontSize = 12.sp) },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = DashColors.Accent,
-                        selectedTextColor = DashColors.Accent,
-                        indicatorColor = DashColors.PanelHi,
-                        unselectedIconColor = DashColors.Dim,
-                        unselectedTextColor = DashColors.Dim,
-                    ),
-                )
+    Box(Modifier.fillMaxSize().background(DashColors.BgBrush)) {
+        Row(Modifier.fillMaxSize()) {
+            Rail(page) { p ->
+                if (p == Page.CARPLAY) {
+                    if (!CarPlay.launch(ctx)) scope.launch { snack.showSnackbar("ZLINK5 (CarPlay) isn't installed on this device") }
+                } else pageIdx = p.ordinal
             }
-          }
+            Column(Modifier.fillMaxSize()) {
+                TopBar(page.title)
+                Box(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp)) {
+                    when (page) {
+                        Page.DRIVE -> DriveScreen()
+                        Page.PERF -> PerformanceScreen()
+                        Page.ENGINE -> EngineScreen()
+                        Page.TRIP -> TripScreen()
+                        Page.CAR -> VehicleScreen()
+                        Page.CODES -> CodesScreen()
+                        Page.CARPLAY, Page.SETTINGS -> SettingsScreen(onRequestPermissions)
+                        Page.TOOLS -> ToolsScreen()
+                    }
+                }
+            }
         }
-        Column(Modifier.fillMaxSize()) {
-            StatusBar(state)
-            Box(Modifier.fillMaxSize().padding(10.dp)) {
-                when (tab) {
-                    0 -> DashboardScreen()
-                    1 -> DataScreen()
-                    2 -> CodesScreen()
-                    3 -> TripScreen()
-                    4 -> ConnectScreen(onRequestPermissions)
-                    5 -> TerminalScreen()
-                    else -> ProbeScreen()
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter)) {
+            Snackbar(it, containerColor = DashColors.PanelHi, contentColor = DashColors.Text)
+        }
+    }
+}
+
+@Composable
+private fun Rail(selected: Page, onSelect: (Page) -> Unit) {
+    Column(
+        Modifier.fillMaxHeight().width(74.dp).background(DashColors.Panel).padding(vertical = 4.dp),
+    ) {
+        Page.entries.forEach { p ->
+            val on = p == selected
+            Row(
+                Modifier.weight(1f).fillMaxWidth().clickable { onSelect(p) }
+                    .background(if (on) DashColors.PanelHi else DashColors.Panel),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(3.dp).fillMaxHeight(0.7f).background(if (on) DashColors.Accent else DashColors.Panel))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    NavGlyph(p.icon, if (on) DashColors.AccentGlow else DashColors.Dim, Modifier.size(22.dp))
+                    Spacer(Modifier.height(3.dp))
+                    Text(p.label.uppercase(), fontSize = 9.sp, letterSpacing = 0.8.sp, maxLines = 1,
+                        fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold,
+                        color = if (on) DashColors.Text else DashColors.Dim)
                 }
             }
         }
@@ -97,29 +122,47 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
 }
 
 @Composable
-private fun StatusBar(state: ConnState) {
-    val rate by ObdManager.pollRate.collectAsState()
-    val vin by ObdManager.vin.collectAsState()
-    val (color, text) = when (state) {
-        ConnState.Idle -> DashColors.Dim to "Not connected"
-        is ConnState.Connecting -> DashColors.Warn to state.step
-        is ConnState.WaitingForCar -> DashColors.Warn to "Adapter ready (${state.adapter}) — waiting for car, turn ignition ON"
-        is ConnState.Live -> DashColors.Good to "${state.adapter} · ${state.protocol}"
-        is ConnState.NotElm -> DashColors.Bad to "Adapter not ELM327-compatible — see Terminal tab"
-        is ConnState.ObdIgnored -> DashColors.Bad to "Adapter (${state.adapter}) ignores OBD requests at ${state.volts}V — not a real ELM327"
-        is ConnState.Failed -> DashColors.Bad to state.reason
+private fun TopBar(title: String) {
+    val state by ObdManager.state.collectAsState()
+    val values by ObdManager.values.collectAsState()
+    val imperial by ObdManager.imperial.collectAsState()
+    val car by CarBus.state.collectAsState()
+    val motion by Motion.state.collectAsState()
+    var clock by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val f = SimpleDateFormat("h:mm", Locale.US)
+        while (true) { clock = f.format(Date()); delay(5_000) }
     }
+    val (dot, text) = when (val s = state) {
+        ConnState.Idle -> DashColors.Faint to "Not connected"
+        is ConnState.Connecting -> DashColors.Warn to s.step
+        is ConnState.WaitingForCar -> DashColors.Warn to "Waiting for car · ignition ON"
+        is ConnState.Live -> DashColors.Good to s.adapter
+        is ConnState.NotElm -> DashColors.Bad to "Adapter not supported"
+        is ConnState.ObdIgnored -> DashColors.Bad to "Adapter ignores OBD"
+        is ConnState.Failed -> DashColors.Bad to s.reason
+    }
+    // Outside temperature: the car's own reading from the CAN box, else the PCM's ambient sensor.
+    val outside = car.outsideF?.let { f -> if (imperial) "%.0f°F".format(f) else "%.0f°C".format((f - 32) * 5 / 9) }
+        ?: values["ambient"]?.let { c -> if (imperial) "%.0f°F".format(Units.cToF(c)) else "%.0f°C".format(c) }
+
     Row(
-        Modifier.fillMaxWidth().background(DashColors.Panel).padding(horizontal = 14.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(10.dp).background(color, CircleShape))
-        Text(text, fontSize = 14.sp, color = DashColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f))
-        if (state is ConnState.Live) {
-            vin?.let { Text("VIN $it", fontSize = 13.sp, color = DashColors.Dim) }
-            Text("%.1f req/s".format(rate), fontSize = 13.sp, color = DashColors.Dim)
+        Text(title.uppercase(), fontSize = 15.sp, letterSpacing = 2.sp, fontFamily = DashFonts.Condensed,
+            fontWeight = FontWeight.Bold, color = DashColors.Text, maxLines = 1)
+        motion.timers.running?.let {
+            Text(it, fontSize = 13.sp, color = DashColors.AccentGlow, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold)
         }
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.weight(1.4f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(dot, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(text, fontSize = 12.sp, color = DashColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (outside != null) Text(outside, fontSize = 15.sp, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold, color = DashColors.Text)
+        Text(clock, fontSize = 15.sp, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold, color = DashColors.Text)
     }
 }

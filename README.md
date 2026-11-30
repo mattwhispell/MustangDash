@@ -10,17 +10,22 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
 
 ## Using it
 - Plug the adapter in, turn the ignition ON, and open the app. It scans and connects to a device named `OBDII` automatically, and remembers it after that.
-- **Dash**: tach with speed, plus the 9 most useful sensors your PCM reports (coolant, trans temp, IAT, voltage, mpg, vacuum…)
-- **Data**: every sensor the car says it supports
-- **Codes**: read stored and pending DTCs, check emissions readiness, and clear the check engine light
-- **Trip**: distance, fuel used, average mpg, top speed, peak RPM, and 0-60 times
-- **Terminal**: the raw adapter log. Send AT/OBD commands, or `hex:AA BB` to send raw bytes.
+- **Drive**: tach with speed, RPM and the estimated gear, plus six key values (coolant, trans temp, voltage, fuel, mpg, intake air)
+- **Performance**: G-meter (from the OBD speed and GPS heading, or an accelerometer if the device has one), peak g,
+  estimated power and torque, and run timers (0-30, 0-60, 60-0, quarter mile with trap speed)
+- **Engine**: every sensor the PCM reports, grouped (temperatures, fuel and trims, air and ignition, electrical, counters)
+- **Trip**: average and instant economy, distance, fuel used, trip time, average and top speed, peak RPM
+- **Vehicle**: what the head unit's CAN box reports (climate, outside temperature, headlights, reverse, last button),
+  GPS compass, altitude and speedometer error, and the tire-pressure panel (values still to come)
+- **Codes**: check-engine status, emissions readiness, and trouble codes from every module (engine, ABS, airbags,
+  body, climate, power steering…) through the HT500's module scan; clearing codes only with an ELM327 adapter
+- **CarPlay**: opens ZLINK5. With "Mini gauges" on (Setup), speed, RPM and coolant float on top of CarPlay.
+- **Setup**: adapter scan/connect, units, mini gauges. **Tools**: raw terminal, CAN box recorder, head-unit probe and log export.
 
 ## About the HT500
-The HT500 shows up as `CodeReader31C` over BLE and `OBDII` over Classic Bluetooth. Its BLE side answers ELM327
-identification commands but **never answers actual car data requests**, so it can't be used for live data over BLE.
-The Classic side hasn't been tested yet. See [HANDOFF.md](HANDOFF.md) for details. Any genuine ELM327 adapter
-(BLE or Classic) works with the app.
+The HT500 isn't a real ELM327. MustangDash talks to it with Innova's own protocol over Classic Bluetooth (`OBDII`):
+live data, VIN, battery and check-engine status. See [docs/innova-protocol.md](docs/innova-protocol.md) and
+[HANDOFF.md](HANDOFF.md). Any genuine ELM327 adapter (BLE or Classic) also works.
 
 ## PC tools
 `tools/ble_probe.py` scans for BLE devices, dumps an adapter's GATT services, and sends ELM327 test commands:
@@ -33,5 +38,5 @@ py -3.12 tools/ble_probe.py --address DC:0D:30:62:03:54
 ## Build
 ```
 ./gradlew assembleDebug      # -> app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest  # protocol parser tests
+./gradlew testDebugUnitTest  # protocol, CAN box decoder and run-timer tests
 ```

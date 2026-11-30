@@ -22,7 +22,9 @@ Dynavin 8 Android head unit. Plus PC-side Python tools for probing the Bluetooth
 - The probe tools and the app only send ELM327 text commands plus the read-only Innova commands in
   `InnovaProtocol.ALLOWED` (obd/Innova.kt, see docs/innova-protocol.md), and skip firmware-update (OTA/DFU)
   services. Keep it that way: only add an Innova command to the allow list once it is shown to be read-only
-  (01, 3F, 61, 80, E5, E7 are still unknown and could clear codes or change settings).
+  (01, 3F, E5, E7 are still unknown and could clear codes or change settings). 61/62/80 are allowed only in
+  their exact read forms (`InnovaProtocol.payloadAllowed`: tire pressures, trans temp, module list, module codes). Never allow
+  8C/8D/8E (oil-life reset procedure) or 80 sub-command 06.
 - Head unit: the `dynavinos` binder service (android.dynavin.IDynavinOsManager) owns the MCU/CAN-box link.
   Only call the listener register/unregister RPCs (`McuTap.ALLOWED_CALLS`); never RPC_SendInfo, RPC_Command,
   RPC_Set*, RPC_HandleDnvKeyEvent etc. (they write to the MCU). Never open /dev/ttyMT* (the system reads it).

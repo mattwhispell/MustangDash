@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.obd.ObdManager
+import com.mustangdash.obd.carplay.CarPlay
+import com.mustangdash.obd.motion.Motion
 import com.mustangdash.obd.ui.DashTheme
 import com.mustangdash.obd.ui.MainScreen
 
@@ -24,6 +26,9 @@ class MainActivity : ComponentActivity() {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)   // required for BLE scans on Android 6-11
+
+    /** GPS for the Performance and Vehicle pages (optional: everything else works without it). */
+    private val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
 
     /** Optional: lets log files go to /sdcard/MustangDash instead of the hidden app folder. */
     private val storagePermissions: Array<String> =
@@ -57,16 +62,27 @@ class MainActivity : ComponentActivity() {
         if (debuggable && intent.getBooleanExtra("demo", false)) ObdManager.startDemo() else ensurePermissions()
     }
 
+    override fun onStart() {
+        super.onStart()
+        CarPlay.onAppShown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        CarPlay.onAppHidden(this)
+    }
+
     private fun granted(p: String) =
         ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     fun ensurePermissions() {
-        val missing = (btPermissions + storagePermissions).filterNot { granted(it) }
+        val missing = (btPermissions + storagePermissions + locationPermissions).distinct().filterNot { granted(it) }
         if (missing.isEmpty()) onPermissionsReady() else permissionLauncher.launch(missing.toTypedArray())
     }
 
     @Suppress("MissingPermission")
     private fun onPermissionsReady() {
+        Motion.retryGps(this)
         ObdManager.refreshBonded()
         if (!ObdManager.bluetoothReady()) {
             try {

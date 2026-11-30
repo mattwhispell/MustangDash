@@ -67,6 +67,11 @@ object Pids {
         Pid("o2_b2s1", "Wideband O2 B2S1 (λ)", "0138", "λ", min = 0.5, max = 1.5, decimals = 3) { if (it.need(2)) it.ab() * 2.0 / 65536 else null },
         Pid("o2_b1s2", "O2 Sensor B1S2", "0115", "V", max = 1.275, decimals = 3) { if (it.need(1)) it.a() / 200.0 else null },
         Pid("o2_b2s2", "O2 Sensor B2S2", "0119", "V", max = 1.275, decimals = 3) { if (it.need(1)) it.a() / 200.0 else null },
+        // Bank 1 fuel system status: 1 open loop (cold), 2 closed loop, 4 open loop (load/decel), 8 open loop (fault), 16 closed loop (fault)
+        Pid("fuelsys", "Fuel System Status", "0103", "", max = 16.0) { if (it.need(1)) it.a().toDouble() else null },
+        Pid("evap_press", "EVAP Vapor Pressure", "0132", "Pa", min = -2000.0, max = 2000.0, decimals = 1) {
+            if (it.need(2)) (it.ab().let { v -> if (v > 32767) v - 65536 else v }) / 4.0 else null
+        },
         Pid("evap", "EVAP Purge Commanded", "012E", "%", decimals = 1) { if (it.need(1)) it.a() * 100.0 / 255 else null },
         Pid("fuelrate", "Engine Fuel Rate", "015E", "L/h", Quantity.FLOW_LPH, max = 50.0, decimals = 2) { if (it.need(2)) it.ab() / 20.0 else null },
         Pid("runtime", "Run Time Since Start", "011F", "s", max = 65535.0) { if (it.need(2)) it.ab().toDouble() else null },

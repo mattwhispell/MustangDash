@@ -38,6 +38,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
+import com.mustangdash.obd.motion.Motion
+import com.mustangdash.obd.probe.CarBus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +82,20 @@ data class FoundDevice(
 
 data class Monitor(val name: String, val complete: Boolean)
 
+/** Tire pressures in psi (HT500 service checks). Null = no reading. */
+data class TireState(
+    val lf: Double? = null,
+    val rf: Double? = null,
+    val lr: Double? = null,
+    val rr: Double? = null,
+    /** Wall-clock time of the last successful read. */
+    val readAt: Long? = null,
+    val reading: Boolean = false,
+    val status: String = "Not read yet",
+) {
+    val any: Boolean get() = listOfNotNull(lf, rf, lr, rr).isNotEmpty()
+}
+
 data class DiagState(
     val loading: Boolean = false,
     val milOn: Boolean? = null,
@@ -88,6 +104,10 @@ data class DiagState(
     val monitors: List<Monitor> = emptyList(),
     val message: String? = null,
     val readAt: String? = null,
+    /** Other modules' codes (HT500 module scan); the PCM's go in [codes]. */
+    val modules: List<ModuleReport> = emptyList(),
+    /** Module scan progress, e.g. "Scanning ABS (2 of 9)…". */
+    val progress: String? = null,
 )
 
 data class TripState(
@@ -95,9 +115,9 @@ data class TripState(
     val fuelL: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
     val maxRpm: Double = 0.0,
-    val zeroToSixty: Double? = null,
-    val bestZeroToSixty: Double? = null,
     val startedAt: Long = SystemClock.elapsedRealtime(),
+    /** Seconds with the car moving, for the average speed. */
+    val movingS: Double = 0.0,
 )
 
 @SuppressLint("MissingPermission")
@@ -139,6 +159,11 @@ object ObdManager {
     private val _trip = MutableStateFlow(TripState())
     val trip: StateFlow<TripState> = _trip.asStateFlow()
 
+    private val _tires = MutableStateFlow(TireState())
+    val tires: StateFlow<TireState> = _tires.asStateFlow()
+    @Volatile private var serviceRequested = false
+    private var nextServiceAt = 0L
+
     private val _vin = MutableStateFlow<String?>(null)
     val vin: StateFlow<String?> = _vin.asStateFlow()
 
@@ -169,6 +194,7 @@ object ObdManager {
         const val BOOST = "d_boost"          // kPa relative to baro (negative = vacuum)
         const val AFR = "d_afr"
         const val ADAPTER_V = "d_adapter_v"  // ATRV battery voltage
+        const val GEAR = "d_gear"            // estimated gear 1-6 (absent when unknown)
     }
 
     fun init(context: Context) {
@@ -808,12 +834,13 @@ object ObdManager {
             byNum[pid]?.let { p -> p.decode(data)?.let { v -> putValue(p.key, v) } }
         }
         log("Live streaming started: ${fast.size} fast PIDs + rotating ${slow.size} slow ones")
+        nextServiceAt = SystemClock.elapsedRealtime() + 20_000
         var slowIdx = 0
         var cycle = 0
         var startFailures = 0
         var rateT0 = SystemClock.elapsedRealtime()
         var lastTripT = rateT0
-        var launchStart: Long? = null
+
         // Fastest first; drop to the next one if the adapter rejects a list or sends nothing.
         var modeIdx = 0
         try {
@@ -848,12 +875,13 @@ object ObdManager {
                 val windowEnd = windowStart + if (slow.isEmpty()) Long.MAX_VALUE / 2 else 15_000
                 var carGone = false
                 var downgraded = false
-                while (!isDropped() && !innovaRestart && SystemClock.elapsedRealtime() < windowEnd) {
+                // During a timed run, keep the current list (a swap costs ~1 s of data).
+                while (!isDropped() && !innovaRestart && (SystemClock.elapsedRealtime() < windowEnd || Motion.runActive)) {
                     delay(250)
                     val now = SystemClock.elapsedRealtime()
                     val dt = (now - lastTripT) / 1000.0
                     lastTripT = now
-                    launchStart = updateDerived(dt, now, launchStart)
+                    updateDerived(dt)
                     if (now - rateT0 >= 2_000) {
                         _pollRate.value = frames * 1000.0 / (now - rateT0)
                         frames = 0; rateT0 = now
@@ -877,6 +905,11 @@ object ObdManager {
                 innovaOps.withLock {
                     d.stopStream()
                     if (cycle % 6 == 0) d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it) }
+                    // Tire/trans reads pause live data ~15 s: do them while stopped (or once 10 min overdue), never mid-run.
+                    val nowT = SystemClock.elapsedRealtime()
+                    val stopped = (_values.value["speed"] ?: 0.0) < 3
+                    if (!carGone && !Motion.runActive &&
+                        (serviceRequested || (nowT >= nextServiceAt && (stopped || nowT >= nextServiceAt + 10 * 60_000)))) readServiceChecks(d)
                 }
                 cycle++
                 if (carGone) {
@@ -892,29 +925,89 @@ object ObdManager {
         return true
     }
 
+    /** Asks the stream loop to read the tire pressures (and trans temp) at the next pause, soon. */
+    fun refreshTires() {
+        if (innova == null) { _tires.update { it.copy(status = "Connect to the HT500 to read tire pressures") }; return }
+        serviceRequested = true
+        innovaRestart = true
+        _tires.update { it.copy(reading = true, status = "Reading…") }
+    }
+
+    /**
+     * Tire pressures and trans temp through the HT500's service-check reads (~3 s each). Runs between
+     * stream windows with the stream stopped: every 5 min, or 2 min while the sensors haven't reported.
+     */
+    private suspend fun readServiceChecks(d: InnovaDriver) {
+        serviceRequested = false
+        _tires.update { it.copy(reading = true, status = "Reading…") }
+        val t0 = SystemClock.elapsedRealtime()
+        d.tryRequest(InnovaProtocol.CMD_CLEAR_PIDS)
+        fun psi(raw: Double?) = raw?.let { it / 20.0 }?.takeIf { it in 1.0..80.0 }
+        val lf = psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_LF))
+        // Sensors asleep (car not driven yet): the adapter refuses at once, so don't ask for the rest.
+        val rf = if (lf == null) null else psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_RF))
+        val lr = if (lf == null) null else psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_LR))
+        val rr = if (lf == null) null else psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_RR))
+        val tft = d.serviceValue(InnovaProtocol.ITEM_TRANS_TEMP)?.let { it / 16.0 }?.takeIf { it in -40.0..160.0 }
+        tft?.let { putValue("ford_tft", it) }
+        val got = listOfNotNull(lf, rf, lr, rr).isNotEmpty()
+        _tires.update {
+            if (got) TireState(lf, rf, lr, rr, System.currentTimeMillis(), false, "OK")
+            else it.copy(reading = false, status = if (it.any) "Last reading kept (sensors not reporting now)"
+                else "Sensors not reporting yet: they wake up after driving a few minutes")
+        }
+        nextServiceAt = SystemClock.elapsedRealtime() + if (got) 5 * 60_000 else 2 * 60_000
+        log("Service checks in %.1f s: tires %s, trans %s".format(Locale.US, (SystemClock.elapsedRealtime() - t0) / 1000.0,
+            if (got) listOf(lf, rf, lr, rr).joinToString("/") { v -> v?.let { "%.1f".format(Locale.US, it) } ?: "-" } else "n/a",
+            tft?.let { "%.1f °C".format(Locale.US, it) } ?: "n/a"))
+    }
+
+    /** Modules that didn't answer this session, so later scans skip them (each costs ~5.5 s). */
+    private val absentModules = mutableSetOf<Int>()
+
+    /**
+     * HT500 diagnostics: MIL + monitors (PID 01), then every module's trouble codes through the module scan
+     * (`80` sub 03 list, sub 05 per module; read-only, see docs/innova-protocol.md). Live data pauses meanwhile.
+     */
     private fun innovaDiagnostics(d: InnovaDriver) {
         scope.launch {
-            _diag.update { it.copy(loading = true, message = null) }
+            _diag.update { it.copy(loading = true, message = null, progress = "Reading check-engine status…") }
             try {
-                val status = innovaOps.withLock {
+                innovaRestart = true   // the stream loop pauses at the lock until the scan is done
+                innovaOps.withLock {
                     d.stopStream()
-                    d.readOnce(0x01)
+                    val status = d.readOnce(0x01)
+                    _diag.update {
+                        it.copy(milOn = status?.let { s -> s.isNotEmpty() && s[0] and 0x80 != 0 },
+                            storedCount = status?.takeIf { s -> s.isNotEmpty() }?.let { s -> s[0] and 0x7F },
+                            monitors = status?.let { s -> parseMonitors(s) } ?: emptyList(),
+                            progress = "Reading the module list…")
+                    }
+                    val ids = (d.moduleList() ?: InnovaProtocol.MODULE_IDS.toList())
+                        .filter { it in InnovaProtocol.MODULE_IDS && it !in absentModules }
+                    val reports = mutableListOf<ModuleReport>()
+                    ids.forEachIndexed { i, id ->
+                        _diag.update { it.copy(progress = "Scanning ${MODULE_NAMES[id] ?: "module %02X".format(id)} (${i + 1} of ${ids.size})…") }
+                        val r = d.moduleCodes(id)
+                        if (r == null) absentModules += id else reports += r
+                    }
+                    log("Module scan: " + reports.joinToString { r -> "%02X:%d".format(r.module, r.codes.size) } +
+                        "; no answer from " + absentModules.joinToString(" ") { "%02X".format(it) })
+                    val pcm = reports.firstOrNull { it.module == 0x01 }
+                    _diag.update {
+                        it.copy(
+                            loading = false, progress = null,
+                            codes = pcm?.codes?.map { c -> Dtc(c.full, pending = !c.active && c.pending) } ?: emptyList(),
+                            modules = reports.filter { r -> r.module != 0x01 },
+                            message = if (pcm == null) "The engine computer didn't answer the code read" else null,
+                            readAt = SimpleDateFormat("h:mm a", Locale.US).format(Date()),
+                        )
+                    }
                 }
                 innovaRestart = true
-                _diag.value = DiagState(
-                    loading = false,
-                    milOn = status?.let { it.isNotEmpty() && it[0] and 0x80 != 0 },
-                    storedCount = status?.takeIf { it.isNotEmpty() }?.let { it[0] and 0x7F },
-                    codes = emptyList(),
-                    monitors = status?.let { parseMonitors(it) } ?: emptyList(),
-                    message = if (status == null) "No answer from the PCM"
-                    else "Check-engine light and monitor status are read live. The list of codes isn't " +
-                        "readable through the HT500 yet (Innova's code command isn't decoded).",
-                    readAt = SimpleDateFormat("h:mm a", Locale.US).format(Date()),
-                )
             } catch (ex: Throwable) {
                 if (ex is CancellationException && ex !is TimeoutCancellationException) throw ex
-                _diag.update { it.copy(loading = false, message = "Read failed: ${ex.message}") }
+                _diag.update { it.copy(loading = false, progress = null, message = "Read failed: ${ex.message}") }
             }
         }
     }
@@ -934,6 +1027,9 @@ object ObdManager {
                 return@launch
             }
             val payload = ByteArray(bytes.size - 1) { bytes[it + 1].toByte() }
+            if (!InnovaProtocol.payloadAllowed(c, payload)) {
+                log("Innova %02X only allows its exact read form (see docs/innova-protocol.md)".format(c)); return@launch
+            }
             try {
                 val f = innovaOps.withLock {
                     if (c != InnovaProtocol.CMD_STREAM) d.stopStream()
@@ -962,7 +1058,7 @@ object ObdManager {
         var reqCount = 0
         var rateT0 = SystemClock.elapsedRealtime()
         var lastTripT = SystemClock.elapsedRealtime()
-        var launchStart: Long? = null
+
 
         try {
             while (!isDropped()) {
@@ -1004,7 +1100,7 @@ object ObdManager {
                 val now = SystemClock.elapsedRealtime()
                 val dt = (now - lastTripT) / 1000.0
                 lastTripT = now
-                launchStart = updateDerived(dt, now, launchStart)
+                updateDerived(dt)
 
                 if (now - rateT0 >= 2_000) {
                     _pollRate.value = reqCount * 1000.0 / (now - rateT0)
@@ -1017,8 +1113,9 @@ object ObdManager {
         return true
     }
 
-    private fun updateDerived(dt: Double, now: Long, launchStart0: Long?): Long? {
-        var launchStart = launchStart0
+    private val gearEstimator = GearEstimator()
+
+    private fun updateDerived(dt: Double) {
         val v = _values.value
         val speed = v["speed"] ?: 0.0
         val maf = v["maf"]
@@ -1032,30 +1129,17 @@ object ObdManager {
         v["o2_b1s1"]?.let { putValue(Derived.AFR, it * 14.7) }
 
         val rpm = v["rpm"] ?: 0.0
+        val gear = gearEstimator.update(v["rpm"], v["speed"])
+        if (gear != null) putValue(Derived.GEAR, gear.toDouble()) else if (v.containsKey(Derived.GEAR)) _values.update { it - Derived.GEAR }
         _trip.update { t ->
-            var last = t.zeroToSixty
-            var best = t.bestZeroToSixty
-            val start = launchStart
-            if (speed < 1.0) {
-                launchStart = now
-            } else if (start != null && speed >= 96.56) {   // 60 mph
-                val run = (now - start) / 1000.0
-                if (run in 2.0..30.0) {                      // ignore nonsense (rolling starts, crawling)
-                    last = run
-                    best = if (best == null) run else minOf(best, run)
-                }
-                launchStart = null
-            }
             t.copy(
                 distanceKm = t.distanceKm + speed * dt / 3600.0,
                 fuelL = t.fuelL + (lph ?: 0.0) * dt / 3600.0,
                 maxSpeedKmh = maxOf(t.maxSpeedKmh, speed),
                 maxRpm = maxOf(t.maxRpm, rpm),
-                zeroToSixty = last,
-                bestZeroToSixty = best,
+                movingS = t.movingS + if (speed > 2) dt else 0.0,
             )
         }
-        return launchStart
     }
 
     fun resetTrip() { _trip.value = TripState() }
@@ -1067,10 +1151,21 @@ object ObdManager {
     fun startDemo() {
         disconnect()
         _supported.value = Pids.standard.filter {
-            it.pidNumber in listOf(0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x46, 0x1F, 0x31, 0x4C)
+            it.pidNumber in listOf(0x03, 0x32, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x46, 0x1F, 0x31, 0x4C)
         }
         _state.value = ConnState.Live("Demo", "demo data")
         _vin.value = "DEMO0000000000000"
+        CarBus.demo()
+        _tires.value = TireState(35.8, 38.3, 34.8, 35.0, System.currentTimeMillis(), false, "OK")
+        // The module codes from the 2026-11-29 scans (all stored, none active).
+        _diag.value = DiagState(milOn = false, readAt = "demo",
+            monitors = listOf(Monitor("Misfire", true), Monitor("Fuel system", true), Monitor("Catalyst", true), Monitor("EVAP", false)),
+            modules = listOf(
+                ModuleReport(0x02, 0x768, listOf(ModuleDtc("B11E8", 0x16, 0x08))),
+                ModuleReport(0x1F, 0x73F, emptyList()),
+                ModuleReport(0x4B, 0x73B, listOf(ModuleDtc("U0256", 0x00, 0x08))),
+                ModuleReport(0x50, 0x738, listOf(ModuleDtc("U3003", 0x16, 0x48), ModuleDtc("U0401", 0x68, 0x08))),
+            ))
         sessionJob = scope.launch {
             var t = 0.0
             while (isActive) {
@@ -1081,9 +1176,10 @@ object ObdManager {
                     "load" to 42.0, "throttle" to 14.1 + 10 * kotlin.math.sin(t), "maf" to 4.88 + rpm / 400,
                     "timing" to 18.5, "stft1" to -2.3, "ltft1" to 3.1, "stft2" to 1.6, "ltft2" to -4.7,
                     "fuellevel" to 88.6, "baro" to 95.0, "ambient" to 9.0, "runtime" to 123.0 + t,
-                    "dist_clr" to 7261.0, "throttle_cmd" to 3.5, Derived.ADAPTER_V to 14.45,
+                    "dist_clr" to 7261.0, "throttle_cmd" to 3.5, Derived.ADAPTER_V to 14.45, "ford_tft" to 73.4, "fuelsys" to 2.0, "evap_press" to -112.5,
                 ).forEach { (k, v) -> putValue(k, v) }
-                updateDerived(0.1, SystemClock.elapsedRealtime(), null)
+                updateDerived(0.1)
+                Motion.demoTick(t)
                 _pollRate.value = 9.5
                 delay(100)
             }
@@ -1092,6 +1188,7 @@ object ObdManager {
 
     private fun putValue(key: String, v: Double) {
         _values.update { it + (key to v) }
+        if (key == "speed") Motion.onObdSpeed(v)
     }
 
     // ---------------------------------------------------------------- diagnostics

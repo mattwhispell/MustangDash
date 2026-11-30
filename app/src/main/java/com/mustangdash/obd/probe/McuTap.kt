@@ -23,13 +23,14 @@ import java.util.concurrent.Executors
  * head unit's framework). The service owns the MCU serial link (CAN box data arrives there as
  * ProtocolCmd E_ProtOS_Can_* messages) and fans every MCU message out to registered IMcuListeners.
  *
- * We register one listener and log what arrives. It only calls the two listener calls below,
- * never RPC_SendInfo / RPC_Command / RPC_Set*, so it can't send anything to the MCU or the car. It
- * also doesn't open /dev/ttyMT*, so it can't steal bytes from the system's own reader.
+ * One listener is registered when the app starts; every message goes to [CarBus] (decoded for the
+ * Vehicle page) and, while [recording], to an mcu_<time>.txt file. It only calls the two listener
+ * calls below, never RPC_SendInfo / RPC_Command / RPC_Set*, so it can't send anything to the MCU or
+ * the car. It also doesn't open /dev/ttyMT*, so it can't steal bytes from the system's own reader.
  *
  * android.dynavin.* isn't in the SDK, so everything goes through reflection and a raw Binder:
  * transaction codes come from the device's own IDynavinOsManager$Stub, and messages are decoded with
- * the device's own McuOriginalInfo.CREATOR.
+ * the device's own McuOriginalInfo.CREATOR. On other devices [start] just does nothing.
  */
 object McuTap {
     private const val SERVICE = "dynavinos"
@@ -39,16 +40,16 @@ object McuTap {
     /** The only IDynavinOsManager calls this class is allowed to make. */
     private val ALLOWED_CALLS = setOf("RPC_RequestMcuInfoChangedListener", "RPC_RemoveMcuInfoChangedListener")
 
-    private val _running = MutableStateFlow(false)
-    val running: StateFlow<Boolean> = _running.asStateFlow()
+    private val _listening = MutableStateFlow(false)
+    val listening: StateFlow<Boolean> = _listening.asStateFlow()
+    private val _recording = MutableStateFlow(false)
+    val recording: StateFlow<Boolean> = _recording.asStateFlow()
     private val _summary = MutableStateFlow("")
     val summary: StateFlow<String> = _summary.asStateFlow()
 
     private val io = Executors.newSingleThreadExecutor()
-    private var service: IBinder? = null
     private var listener: Binder? = null
     private var out: PrintWriter? = null
-    private var file: File? = null
     private val counts = sortedMapOf<String, Int>()
     private var total = 0
     private var lastSummaryAt = 0L
@@ -56,25 +57,17 @@ object McuTap {
 
     private val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
-    fun toggle(ctx: Context) = if (_running.value) stop() else start(ctx)
-
+    /** Registers the listener (once). Silent no-op where there's no dynavinos service. */
     fun start(ctx: Context) {
-        if (_running.value) return
+        if (listener != null) return
         try {
             val svc = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
-                .invoke(null, SERVICE) as IBinder? ?: error("service '$SERVICE' not found")
+                .invoke(null, SERVICE) as IBinder? ?: return
             val infoCls = Class.forName("android.dynavin.McuOriginalInfo")
             @Suppress("UNCHECKED_CAST")
             val creator = infoCls.getField("CREATOR").get(null) as Parcelable.Creator<Any>
             getters = listOf("getCmdId", "getCmdType", "getDataLength", "getIsNeedAck", "getMcuData")
                 .mapNotNull { n -> try { n to infoCls.getMethod(n) } catch (_: Throwable) { null } }
-
-            val f = File(LogStore.root(), "mcu_${LogStore.stamp()}.txt")
-            out = PrintWriter(f.bufferedWriter())
-            file = f
-            out?.println("# dynavinos MCU messages. columns: time cmdId cmdType len needAck | data hex | ascii")
-            out?.flush()
-            counts.clear(); total = 0
 
             val l = object : Binder() {
                 override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -97,38 +90,38 @@ object McuTap {
                 p.writeStrongBinder(l)
                 p.writeString(ctx.packageName)
             }
-            service = svc
             listener = l
-            _running.value = true
-            _summary.value = "Listening… (writing ${f.name})"
-            HeadUnitProbe.post("MCU tap: registered with '$SERVICE'; messages go to ${f.absolutePath}")
+            _listening.value = true
+            LogStore.write("MCU tap: listening to '$SERVICE'")
         } catch (t: Throwable) {
             val why = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
-            HeadUnitProbe.post("MCU tap failed: $why")
-            LogStore.write("MCU tap failed: ${why.stackTraceToString()}")
-            cleanup()
+            LogStore.write("MCU tap unavailable: $why")
         }
     }
 
-    fun stop() {
-        val svc = service
-        val l = listener
-        if (svc != null && l != null) {
-            try {
-                call(svc, "RPC_RemoveMcuInfoChangedListener") { p -> p.writeStrongBinder(l); p.writeString("com.mustangdash.obd") }
-            } catch (t: Throwable) {
-                LogStore.write("MCU tap: unregister failed: $t")
+    /** Starts or stops writing every message to an mcu_<time>.txt file. */
+    fun toggleRecording() {
+        if (_recording.value) {
+            mark("recording stopped")
+            io.execute { out?.flush(); out?.close(); out = null }
+            _recording.value = false
+            HeadUnitProbe.post("CAN box recording stopped: $total messages. ${countsText()}")
+            return
+        }
+        if (!_listening.value) { HeadUnitProbe.post("CAN box listener isn't available on this device"); return }
+        val f = File(LogStore.root(), "mcu_${LogStore.stamp()}.txt")
+        io.execute {
+            out = PrintWriter(f.bufferedWriter()).apply {
+                println("# dynavinos MCU messages. columns: time cmdId cmdType len needAck | data hex | ascii")
+                flush()
             }
+            counts.clear(); total = 0
         }
-        HeadUnitProbe.post("MCU tap stopped: $total messages. ${countsText()}")
-        cleanup()
-    }
-
-    private fun cleanup() {
-        io.execute { out?.flush(); out?.close(); out = null }
-        service = null
-        listener = null
-        _running.value = false
+        _recording.value = true
+        _step.value = 0
+        _summary.value = "Recording… (${f.name})"
+        HeadUnitProbe.post("CAN box recording to ${f.absolutePath}")
+        mark("recording started")
     }
 
     /** Raw AIDL call with the code looked up from the device's own Stub class. */
@@ -150,19 +143,24 @@ object McuTap {
 
     private fun onMessage(info: Any) {
         val v = getters.associate { (n, m) -> n to try { m.invoke(info) } catch (_: Throwable) { null } }
-        val cmd = (v["getCmdId"] as? Int)
-        val bytes = v["getMcuData"] as? ByteArray ?: ByteArray(0)
+        val cmd = v["getCmdId"] as? Int ?: return
+        val type = v["getCmdType"] as? Int ?: 0
+        val buf = v["getMcuData"] as? ByteArray ?: ByteArray(0)
+        val len = (v["getDataLength"] as? Int)?.coerceIn(0, buf.size) ?: buf.size
+        val bytes = buf.copyOf(len)   // the buffer is fixed-size; only `len` bytes count
+        CarBus.onMessage(cmd, type, bytes)
+        if (!_recording.value) return
+
         val now = System.currentTimeMillis()
-        val line = "%s cmd=%s type=%s len=%s ack=%s | %s | %s".format(
-            ts.format(Date(now)),
-            cmd?.let { "0x%04X".format(it) } ?: "?", v["getCmdType"], v["getDataLength"], v["getIsNeedAck"],
+        val line = "%s cmd=0x%04X type=%s len=%d ack=%s | %s | %s".format(
+            ts.format(Date(now)), cmd, type, len, v["getIsNeedAck"],
             bytes.joinToString(" ") { "%02X".format(it) },
             bytes.map { val c = it.toInt() and 0xFF; if (c in 32..126) c.toChar() else '.' }.joinToString(""),
         )
         io.execute {
             out?.println(line)
             total++
-            val key = cmd?.let { "0x%04X".format(it) } ?: "?"
+            val key = "0x%04X".format(cmd)
             counts[key] = (counts[key] ?: 0) + 1
             if (total % 50 == 0) out?.flush()
             if (now - lastSummaryAt > 3_000) {
@@ -173,4 +171,37 @@ object McuTap {
     }
 
     private fun countsText() = counts.entries.joinToString(" ") { "${it.key}×${it.value}" }
+
+    /** Writes a timestamped marker into the MCU file and the session log, to tie messages to actions. */
+    fun mark(text: String) {
+        val line = "${ts.format(Date())} ### MARK $text"
+        io.execute { out?.println(line); out?.flush() }
+        LogStore.write("MARK: $text")
+    }
+
+    // ------------------------------------------------------------------ guided capture
+
+    /**
+     * Still-open questions for a recording. (The 35-step capture of 2026-11-29 already mapped lights,
+     * reverse, keys and climate; see docs/dynavin-mcu-protocol.md.)
+     */
+    val STEPS = listOf(
+        "Engine running, MustangDash connected. Wait 20 seconds (baseline)",
+        "Plug the iPhone in by USB and start WIRED CarPlay. Wait 30 s: does MustangDash stay connected?",
+        "Stop CarPlay / unplug. Wait 30 s",
+        "Anything else you want logged (tap Mark when it happens)",
+    )
+
+    private val _step = MutableStateFlow(0)
+    /** Index into [STEPS] of the step currently shown; == STEPS.size when finished. */
+    val step: StateFlow<Int> = _step.asStateFlow()
+
+    fun stepDone() {
+        val i = _step.value
+        if (i >= STEPS.size) return
+        mark("STEP ${i + 1}/${STEPS.size} DONE: ${STEPS[i]}")
+        _step.update { it + 1 }
+    }
+
+    fun stepBack() { _step.update { (it - 1).coerceAtLeast(0) }; mark("STEP back to ${_step.value + 1}") }
 }

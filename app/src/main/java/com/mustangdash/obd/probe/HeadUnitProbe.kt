@@ -56,11 +56,7 @@ object HeadUnitProbe {
     /** Files on storage that might be CAN logs written by the built-in logger. */
     private val LOG_FILE = Regex("(?i)(^|[^s])can|mcu|obd|\\.(asc|blf|trc|candump|csv|log)$")
 
-    private const val MAX_APK = 80L * 1024 * 1024
-    private const val MAX_APK_TOTAL = 400L * 1024 * 1024
     private const val MAX_FOUND_COPY = 60L * 1024 * 1024
-    /** Budget for app oat/vdex and framework code copies (the code of pre-optimized system apps). */
-    private const val MAX_CODE_TOTAL = 250L * 1024 * 1024
 
     /** Adds a line to the Probe tab output (and the session log), for other tools like [McuTap]. */
     fun post(s: String) = status(s)
@@ -106,7 +102,6 @@ object HeadUnitProbe {
     private class Probe(val ctx: Context, val dir: File) {
         val pm: PackageManager = ctx.packageManager
         val report = PrintWriter(File(dir, "report.txt").bufferedWriter())
-        var codeCopied = 0L
 
         fun section(title: String) {
             report.println()
@@ -131,8 +126,9 @@ object HeadUnitProbe {
             step("4. Device nodes we can open") { devNodes() }
             step("5. Network interfaces (SocketCAN?)") { netIfaces() }
             step("6. Installed packages") { packages() }
-            step("7. CAN-looking files on storage") { storageScan() }
-            step("8. Logcat (visible to us)") { logcat() }
+            step("7. Sensors and GPS") { sensors() }
+            step("8. CAN-looking files on storage") { storageScan() }
+            step("9. Logcat (visible to us)") { logcat() }
             report.close()
         }
 
@@ -170,7 +166,6 @@ object HeadUnitProbe {
                 "bins" to "ls -l /system/bin /vendor/bin /system/xbin 2>/dev/null | grep -i -E 'can|mcu|car|serial|uart|vehicle|obd|bus' ",
                 "init_rc" to "ls -l / /system/etc/init /vendor/etc/init 2>&1; cat /system/etc/init/*.rc /vendor/etc/init/*.rc /init.*.rc 2>/dev/null | grep -i -B2 -A6 -E 'can|mcu|car|serial|tty|uart|vehicle'",
                 "sdcard" to "ls -la /sdcard /storage /mnt 2>&1",
-                "dnv_code" to "ls -lR /system/priv-app/Dnv_CanLog /system/priv-app/Dnv_Vehicle /system/priv-app/Dnv_Obc /system/framework/arm /system/framework/oat 2>&1",
                 "dvncan" to "ls -laR /sdcard/DVNCAN* 2>&1",
                 "tty_users" to "ls -l /proc/*/fd 2>/dev/null | grep -i tty; cat /proc/tty/driver/* 2>&1 | head -n 50",
             )
@@ -252,8 +247,6 @@ object HeadUnitProbe {
             File(dir, "packages.txt").writeText(listing.toString())
             report.println("${apps.size} packages (full list in packages.txt). Interesting: ${picked.size}")
 
-            val apkDir = File(dir, "apks").apply { mkdirs() }
-            var copied = 0L
             for (p in picked) {
                 val ai = p.applicationInfo ?: continue
                 val label = try { ai.loadLabel(pm) } catch (_: Throwable) { "?" }
@@ -261,70 +254,17 @@ object HeadUnitProbe {
                 report.println("### ${p.packageName}  \"$label\"  v${p.versionName}  ${ai.sourceDir}")
                 report.println("    sharedUserId=${p.sharedUserId} uid=${ai.uid} flags=0x${Integer.toHexString(ai.flags)} nativeLibDir=${ai.nativeLibraryDir}")
                 dumpComponents(p.packageName)
-                // Copy APKs so the PC can decompile them (aapt dump / dexdump / jadx).
-                val sources = listOfNotNull(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())
-                for ((i, src) in sources.withIndex()) {
-                    val f = File(src)
-                    if (!f.canRead()) { report.println("    APK not readable: $src"); continue }
-                    if (f.length() > MAX_APK || copied + f.length() > MAX_APK_TOTAL) {
-                        report.println("    APK skipped (size ${f.length() / 1024} KB): $src"); continue
-                    }
-                    val out = File(apkDir, p.packageName + (if (i == 0) "" else "_split$i") + ".apk")
-                    try { f.copyTo(out, overwrite = true); copied += f.length() } catch (t: Throwable) { report.println("    copy failed: $t") }
-                }
-                status("  copied ${p.packageName}")
-                // Pre-optimized system apps ship an APK without classes.dex: the code is in oat/<abi>/*.vdex.
-                copied += copyOat(File(ai.sourceDir).parentFile, File(apkDir, p.packageName + "_oat"))
             }
-            // Vendor framework jars can hold the CAN/MCU client library the apps link against.
-            File("/system/framework").listFiles()?.filter { it.name.endsWith(".jar") && INTERESTING.containsMatchIn(it.name) }?.forEach {
-                try { it.copyTo(File(apkDir, "framework_" + it.name), overwrite = true) } catch (_: Throwable) {}
-            }
-            report.println("\nCopied ${copied / 1024} KB of APKs to ${apkDir.absolutePath}")
-            frameworkCode()
         }
 
-        /** Copies `<appDir>/oat/` (odex/vdex) if present. Returns bytes copied. */
-        fun copyOat(appDir: File?, out: File): Long {
-            val oat = File(appDir ?: return 0, "oat")
-            if (!oat.isDirectory) return 0
-            var n = 0L
-            oat.walkTopDown().filter { it.isFile }.forEach { f ->
-                if (f.length() > MAX_APK || codeCopied + f.length() > MAX_CODE_TOTAL) {
-                    report.println("    oat skipped (size ${f.length() / 1024} KB): ${f.path}"); return@forEach
-                }
-                try {
-                    val dst = File(out, f.relativeTo(oat).path).apply { parentFile?.mkdirs() }
-                    f.copyTo(dst, overwrite = true)
-                    n += f.length(); codeCopied += f.length()
-                    report.println("    code: ${f.path} (${f.length() / 1024} KB)")
-                } catch (t: Throwable) { report.println("    oat copy failed ${f.path}: $t") }
-            }
-            return n
-        }
-
-        /**
-         * The `dynavinos` binder service (android.dynavin.IDynavinOsManager) is defined in the
-         * framework, whose code lives in the boot image vdex files. Copy the ones that can hold it.
-         */
-        fun frameworkCode() {
-            val out = File(dir, "apks/framework_code").apply { mkdirs() }
-            val wanted = Regex("(?i)^(boot-framework|boot-mediatek|framework|services|mediatek|.*dynavin.*|.*dnv.*|.*autochips.*)\\.(vdex|odex|oat|jar)$")
-            val dirs = listOf("/system/framework", "/system/framework/arm", "/system/framework/arm64",
-                "/system/framework/oat/arm", "/system/framework/oat/arm64", "/vendor/framework")
-            for (d in dirs) {
-                File(d).listFiles()?.filter { it.isFile && wanted.matches(it.name) }?.forEach { f ->
-                    if (codeCopied + f.length() > MAX_CODE_TOTAL) {
-                        report.println("  framework code skipped (budget): ${f.path}"); return@forEach
-                    }
-                    try {
-                        f.copyTo(File(out, d.trim('/').replace('/', '_') + "_" + f.name), overwrite = true)
-                        codeCopied += f.length()
-                        report.println("  framework code: ${f.path} (${f.length() / 1024} KB)")
-                    } catch (t: Throwable) { report.println("  framework copy failed ${f.path}: $t") }
-                }
-            }
-            status("  copied framework code (${codeCopied / 1024 / 1024} MB of code in total)")
+        // ------------------------------------------------------------------ 7
+        fun sensors() {
+            val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+            val list = sm.getSensorList(android.hardware.Sensor.TYPE_ALL)
+            report.println("${list.size} sensors")
+            list.forEach { report.println("  type=${it.type} ${it.name} (${it.vendor}) range=${it.maximumRange} delay=${it.minDelay}us") }
+            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            report.println("location providers: ${lm.allProviders} enabled: ${lm.getProviders(true)}")
         }
 
         @Suppress("DEPRECATION")

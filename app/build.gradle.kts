@@ -31,6 +31,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        // Motion and McuDecode touch android.* types; return defaults instead of throwing in JVM tests.
+        unitTests.isReturnDefaultValues = true
+    }
     buildFeatures {
         compose = true
     }

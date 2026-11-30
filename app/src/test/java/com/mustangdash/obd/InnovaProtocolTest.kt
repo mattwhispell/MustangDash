@@ -31,7 +31,29 @@ class InnovaProtocolTest {
     }
 
     @Test fun clearCodesStyleCommandsAreNotAllowed() {
-        for (c in listOf(0x01, 0x3F, 0x61, 0x80, 0xE5, 0xE7)) assertFalse(c in InnovaProtocol.ALLOWED)
+        // 80 is allowed only as the module list / code read (ModuleScanTest checks the rest is refused).
+        for (c in listOf(0x01, 0x3F, 0x8C, 0x8D, 0x8E, 0xE5, 0xE7)) assertFalse(c in InnovaProtocol.ALLOWED)
+    }
+
+    /** 2026-11-29 19:01 capture: tire pressures and trans temp (screenshot: 36/38/35/35 psi, 178.14 °F). */
+    @Test fun serviceChecksMatchCapture() {
+        assertEquals("AD 61 02 2F 04 43", hex(InnovaProtocol.encode(InnovaProtocol.CMD_SERVICE_LOOKUP, h("2F 04"))))
+        assertEquals("AD 62 02 E7 07 FF", hex(InnovaProtocol.encode(InnovaProtocol.CMD_SERVICE_READ, h("E7 07"))))
+        // DA 63 payloads (after the 4-byte header): handle, f64 value
+        assertEquals(715.0, InnovaProtocol.serviceValue(h("E7 07 00 00 00 00 00 58 86 40"))!!, 1e-9)   // 35.75 psi
+        assertEquals(765.0, InnovaProtocol.serviceValue(h("E6 07 00 00 00 00 00 E8 87 40"))!!, 1e-9)   // 38.25 psi
+        assertEquals(178.14, InnovaProtocol.serviceValue(h("5B 04 00 00 00 00 00 4C 94 40"))!! / 16 * 9 / 5 + 32, 0.005)   // trans °F
+        val parsed = mutableListOf<InnovaFrame>()
+        InnovaParser({ parsed += it }).feed(h("DA 63 0A 00 E7 07 00 00 00 00 00 58 86 40 53"))
+        assertEquals(1, parsed.size)
+        assertEquals(35.75, InnovaProtocol.serviceValue(parsed[0].payload)!! / 20, 1e-9)
+    }
+
+    @Test fun serviceLookupOnlyForKnownReadItems() {
+        for (bad in listOf("19 04", "2F 05", "2F", "8E 04", "2F 04 00")) {
+            try { InnovaProtocol.encode(InnovaProtocol.CMD_SERVICE_LOOKUP, h(bad)); throw AssertionError("allowed: $bad") }
+            catch (_: IllegalArgumentException) {}
+        }
     }
 
     @Test fun parsesSplitAndJoinedFrames() {

@@ -1,0 +1,296 @@
+package com.mustangdash.obd.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mustangdash.obd.carplay.CarPlay
+import com.mustangdash.obd.log.LogStore
+import com.mustangdash.obd.obd.ConnState
+import com.mustangdash.obd.obd.ObdManager
+import com.mustangdash.obd.probe.HeadUnitProbe
+import com.mustangdash.obd.probe.McuTap
+
+// ------------------------------------------------------------------------------ Settings
+
+@Composable
+fun SettingsScreen(onRequestPermissions: () -> Unit) {
+    val devices by ObdManager.devices.collectAsState()
+    val scanning by ObdManager.scanning.collectAsState()
+    val state by ObdManager.state.collectAsState()
+    val imperial by ObdManager.imperial.collectAsState()
+    val overlay by CarPlay.overlayEnabled.collectAsState()
+    val ctx = LocalContext.current
+    val saved = ObdManager.savedAddress
+
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "OBD adapter") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onRequestPermissions(); ObdManager.startScan() }, enabled = !scanning) {
+                    Text(if (scanning) "Scanning…" else "Scan")
+                }
+                OutlinedButton(onClick = { ObdManager.disconnect() }, enabled = state !is ConnState.Idle) { Text("Disconnect") }
+                OutlinedButton(onClick = { ObdManager.forgetDevice() }, enabled = saved != null) { Text("Forget") }
+            }
+            Text("Tap a device to connect. It's remembered and reconnects automatically.", color = DashColors.Dim, fontSize = 12.sp)
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (devices.isEmpty()) item { Hint("No devices yet. Plug the adapter in, turn the ignition on, and tap Scan.") }
+                items(devices, key = { it.address }) { d ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(CardShape)
+                            .background(if (d.address == saved) DashColors.PanelHi else DashColors.Panel)
+                            .border(1.dp, if (d.address == saved) DashColors.Accent else DashColors.Border, CardShape)
+                            .clickable { ObdManager.connect(d.address, preferBle = d.typeLabel != "Classic") }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(d.name, fontSize = 16.sp, fontWeight = if (d.looksLikeObd) FontWeight.Bold else FontWeight.Normal,
+                                color = if (d.looksLikeObd) DashColors.AccentGlow else DashColors.Text, maxLines = 1)
+                            Text("${d.address} · ${d.typeLabel}${if (d.bonded) " · paired" else ""}", fontSize = 11.sp, color = DashColors.Dim)
+                        }
+                        if (d.address == saved) Caps("Saved", color = DashColors.Good, size = 11)
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DashCard(Modifier.fillMaxWidth(), title = "Display") {
+                SwitchRow("Imperial units (mph, °F, mpg)", imperial) { ObdManager.setImperial(it) }
+                SwitchRow("Mini gauges over CarPlay and other apps", overlay) { CarPlay.setOverlay(ctx, it) }
+                if (overlay && !CarPlay.canDrawOverlays(ctx)) {
+                    OutlinedButton(onClick = { CarPlay.requestOverlayPermission(ctx) }, Modifier.fillMaxWidth()) {
+                        Text("Allow drawing over other apps")
+                    }
+                }
+                Text("CarPlay runs in ZLINK5. The CarPlay button opens it; with mini gauges on, speed, RPM and " +
+                    "coolant float on top. Wireless CarPlay turns the head unit's Bluetooth off, so the adapter " +
+                    "only stays connected with wired CarPlay.", fontSize = 12.sp, color = DashColors.Dim)
+            }
+            DashCard(Modifier.fillMaxWidth(), title = "Connection help") {
+                OutlinedButton(onClick = { ObdManager.restartBluetooth() }, Modifier.fillMaxWidth()) { Text("Restart Bluetooth") }
+                Text("Or type the adapter's address:", fontSize = 12.sp, color = DashColors.Dim)
+                var manual by remember { mutableStateOf(ObdManager.savedAddress ?: "") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manual, onValueChange = { manual = it }, singleLine = true,
+                        placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { ObdManager.connectManual(manual) }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = { ObdManager.connectManual(manual) }) { Text("Connect") }
+                }
+                Text("Classic adapters must be paired in Android Bluetooth settings first (PIN 1234 or 0000).",
+                    fontSize = 12.sp, color = DashColors.Dim)
+            }
+            DashCard(Modifier.fillMaxWidth(), title = "About your adapter") {
+                Text("The Hyper Tough HT500 (Innova) is read with Innova's own protocol over Classic Bluetooth: " +
+                    "live data, VIN, battery and check-engine status. Any standard ELM327 adapter (BLE or Classic) " +
+                    "also works. Tools → Terminal shows every exchange.", fontSize = 12.sp, color = DashColors.Dim)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(
+            checkedTrackColor = DashColors.Accent, checkedThumbColor = Color.White,
+            uncheckedTrackColor = DashColors.Track, uncheckedThumbColor = DashColors.Dim, uncheckedBorderColor = DashColors.Border))
+    }
+}
+
+// ------------------------------------------------------------------------------ Tools
+
+@Composable
+fun ToolsScreen() {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Terminal", "CAN box", "Head-unit probe").forEachIndexed { i, t ->
+                val on = tab == i
+                Box(
+                    Modifier.clip(CardShape).background(if (on) DashColors.AccentDeep else DashColors.Panel)
+                        .border(1.dp, if (on) DashColors.Accent else DashColors.Border, CardShape)
+                        .clickable { tab = i }.padding(horizontal = 14.dp, vertical = 7.dp),
+                ) { Caps(t, color = if (on) DashColors.Text else DashColors.Dim) }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (tab) {
+                0 -> TerminalPane()
+                1 -> CanBoxPane()
+                else -> ProbePane()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalPane() {
+    val log by ObdManager.log.collectAsState()
+    var input by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(log.size) { if (log.isNotEmpty()) listState.scrollToItem(log.size - 1) }
+    fun send(cmd: String) { if (cmd.isNotBlank()) { ObdManager.terminalSend(cmd); input = "" } }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (q in listOf("ATZ", "ATI", "ATRV", "0100", "010C", "03")) {
+                OutlinedButton(onClick = { send(q) }, contentPadding = ButtonDefaults.TextButtonContentPadding, modifier = Modifier.height(34.dp)) {
+                    Text(q, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { ObdManager.clearLog() }) { Text("Clear") }
+        }
+        LogBox(log, Modifier.weight(1f), listState)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = input, onValueChange = { input = it }, singleLine = true,
+                placeholder = { Text("AT/OBD command, inn:E1, or hex:01 02") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send(input) }),
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { send(input) }) { Text("Send") }
+        }
+    }
+}
+
+/** Recording the head unit's CAN box messages, with the step card for tying them to actions. */
+@Composable
+private fun CanBoxPane() {
+    val listening by McuTap.listening.collectAsState()
+    val recording by McuTap.recording.collectAsState()
+    val summary by McuTap.summary.collectAsState()
+    val step by McuTap.step.collectAsState()
+    val lines by HeadUnitProbe.lines.collectAsState()
+
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1.3f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DashCard(Modifier.fillMaxWidth(), title = "CAN box recorder",
+                trailing = if (listening) "listener on" else "not available here") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { McuTap.toggleRecording() }, enabled = listening) {
+                        Text(if (recording) "Stop recording" else "Start recording")
+                    }
+                    OutlinedButton(onClick = { McuTap.mark("manual mark") }, enabled = recording) { Text("Mark") }
+                }
+                if (summary.isNotEmpty()) Text(summary, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                    color = if (recording) DashColors.Good else DashColors.Dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (recording) {
+                val n = McuTap.STEPS.size
+                DashCard(Modifier.fillMaxWidth().weight(1f), title = if (step < n) "Step ${step + 1} of $n" else "All steps done") {
+                    Text(if (step < n) McuTap.STEPS[step] else "Stop recording, then Head-unit probe → Package logs.",
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { McuTap.stepDone() }, enabled = step < n) { Text("Done → next") }
+                        OutlinedButton(onClick = { McuTap.stepBack() }, enabled = step > 0) { Text("Back") }
+                    }
+                }
+            } else {
+                DashCard(Modifier.fillMaxWidth().weight(1f), title = "What it does") {
+                    Text("The head unit's CAN box already feeds the Vehicle page (climate, outside temperature, " +
+                        "headlights, reverse, buttons). Recording saves every raw message to an mcu_<time>.txt file " +
+                        "with step markers, for decoding new ones. It only listens: nothing is ever sent to the car.",
+                        fontSize = 13.sp, color = DashColors.Dim)
+                }
+            }
+        }
+        LogBox(lines, Modifier.weight(1f).fillMaxHeight())
+    }
+}
+
+@Composable
+private fun ProbePane() {
+    val ctx = LocalContext.current
+    val running by HeadUnitProbe.running.collectAsState()
+    val recording by McuTap.recording.collectAsState()
+    val lines by HeadUnitProbe.lines.collectAsState()
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Logs and probe") {
+            Button(onClick = { HeadUnitProbe.export() }, enabled = !running && !recording, modifier = Modifier.fillMaxWidth()) {
+                Text("Package logs")
+            }
+            OutlinedButton(onClick = { HeadUnitProbe.run(ctx) }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                Text(if (running) "Working…" else "Run head-unit probe")
+            }
+            Text("Package logs makes one .zip (and copies it to a USB stick if one is plugged in). The probe lists " +
+                "the head unit's services, sensors, devices and apps; it doesn't send anything to the car.",
+                fontSize = 12.sp, color = DashColors.Dim)
+            Spacer(Modifier.weight(1f))
+            Caps("Log folder", size = 11)
+            Text(LogStore.root().absolutePath, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = DashColors.AccentGlow)
+        }
+        LogBox(lines, Modifier.weight(1.4f).fillMaxHeight())
+    }
+}
+
+@Composable
+private fun LogBox(lines: List<String>, modifier: Modifier, state: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()) {
+    LaunchedEffect(lines.size) { if (lines.isNotEmpty()) state.scrollToItem(lines.size - 1) }
+    LazyColumn(
+        state = state,
+        modifier = modifier.fillMaxWidth().clip(CardShape).background(Color.Black).border(1.dp, DashColors.Border, CardShape).padding(8.dp),
+    ) {
+        if (lines.isEmpty()) item { Text("Output appears here.", color = DashColors.Faint, fontSize = 12.sp) }
+        items(lines) { l ->
+            Text(l, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                color = when {
+                    l.contains("> ") -> DashColors.Info
+                    l.contains("fail", true) || l.contains("error", true) || l.contains("timeout") -> DashColors.Bad
+                    else -> DashColors.Text
+                })
+        }
+    }
+}

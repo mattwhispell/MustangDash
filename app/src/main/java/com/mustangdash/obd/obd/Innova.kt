@@ -8,6 +8,27 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
 
+/** One trouble code from a module scan. [status] is the UDS status byte. */
+data class ModuleDtc(val code: String, val failureType: Int, val status: Int) {
+    /** "B11E8-16" */
+    val full: String get() = "%s-%02X".format(code, failureType)
+    val active: Boolean get() = status and 0x01 != 0
+    val pending: Boolean get() = status and 0x04 != 0
+    val description: String get() = DtcInfo.describe(code)
+}
+
+/** One module's answer: its id, CAN response id (0x7E8 = PCM …) and codes. */
+data class ModuleReport(val module: Int, val canId: Int, val codes: List<ModuleDtc>) {
+    val name: String get() = MODULE_NAMES[module] ?: "Module %02X (0x%03X)".format(module, canId)
+}
+
+/** From the CAN response ids (Ford's usual addresses) and RepairSolutions2's report. */
+val MODULE_NAMES = mapOf(
+    0x01 to "Engine (PCM)", 0x02 to "ABS / traction", 0x1F to "Airbags (RCM)", 0x62 to "Tire pressure (TPMS)",
+    0x4D to "Body control (BCM)", 0x4B to "Climate (HVAC)", 0x54 to "Instrument cluster", 0x3F to "Occupant classification",
+    0x50 to "Power steering (PSCM)",
+)
+
 /**
  * Innova's private adapter protocol (the HT500 / RepairSolutions2 one). Decoded from a capture, see
  * docs/innova-protocol.md.
@@ -31,17 +52,84 @@ object InnovaProtocol {
     const val CMD_LINK_1 = 0x47       // -> DD 48 C1 00
     const val CMD_LINK_2 = 0x48       // -> DD 49 C1 00 once the adapter has reached the car (~5 s)
     const val CMD_BATTERY = 0x3C      // payload 02 -> DA 3D mV:u16LE
+    /** Service-check lookup: `item 04` -> `DA 62 handle:u16LE` (0 = none), or `DD 62 C2 05` = not available now. */
+    const val CMD_SERVICE_LOOKUP = 0x61
+    /** Service-check read: the handle from [CMD_SERVICE_LOOKUP] -> `DA 63 handle:u16LE value:f64LE`. */
+    const val CMD_SERVICE_READ = 0x62
+
+    /** RepairSolutions2 "Service Checks" items, decoded from the 2026-11-29 19:00 capture. */
+    const val ITEM_TIRE_LF = 0x2F     // 715 = 35.75 psi (value is 1/20 psi)
+    const val ITEM_TIRE_LR = 0x30     // 695 (rear; left/right not proven, both rears read 35)
+    const val ITEM_TIRE_RF = 0x31     // 765 = 38.25 psi
+    const val ITEM_TIRE_RR = 0x32     // 700
+    const val ITEM_TRANS_TEMP = 0x2B  // 1299 = 81.19 °C (1/16 °C) = 178.14 °F
+
+    /** Module service envelope: `04 00 00 00 <u32 service> 04 00 <sub> <arg> …` -> `DA 81`. Only two forms allowed. */
+    const val CMD_MODULE = 0x80
+    /** `80` sub 03: list of the car's modules. */
+    val MODULE_LIST = byteArrayOf(0x04, 0, 0, 0, 0x65, 0, 0, 0, 0x04, 0, 0x03, 0)
+    /** Module ids this car's module list contains (2026-11-29 captures). */
+    val MODULE_IDS = setOf(0x01, 0x02, 0x1F, 0x10, 0x4C, 0x62, 0x4E, 0x4F, 0x4D, 0x5A, 0x4B, 0x54, 0x3F, 0x1C, 0x50)
+
+    /** `80` sub 05: read one module's trouble codes. (Sub 06, sent after it for modules with codes, may erase: never.) */
+    fun moduleCodesRequest(module: Int) = byteArrayOf(0x04, 0, 0, 0, 0x65, 0, 0, 0, 0x04, 0, 0x05, module.toByte(), 0, 0xFF.toByte(), 0xFF.toByte())
+
+    /** The only service items [encode] lets through: plain reads of tire pressure and trans temperature. */
+    val SERVICE_ITEMS = setOf(ITEM_TIRE_LF, ITEM_TIRE_LR, ITEM_TIRE_RF, ITEM_TIRE_RR, ITEM_TRANS_TEMP)
 
     const val STATUS_OK = 0x00C1      // `C1 00` as u16LE
 
     /**
-     * Only the read-only commands seen in RepairSolutions2's own traffic. Unknown ones (01, 3F, 61, 80,
-     * E5, E7...) could clear codes or change adapter settings, so [encode] refuses them.
+     * Only the read-only commands seen in RepairSolutions2's own traffic. Unknown ones (01, 3F, 80, 8C-8E,
+     * E5, E7...) could clear codes, reset service lights or change adapter settings, so [encode] refuses
+     * them. 61/62 are allowed only in the exact read forms in [payloadAllowed].
      */
     val ALLOWED = setOf(
         CMD_VERSION, CMD_VIN, CMD_SUPPORTED, CMD_SET_PIDS, CMD_CLEAR_PIDS, CMD_READ_ONCE,
-        CMD_STREAM, CMD_LINK_1, CMD_LINK_2, CMD_BATTERY,
+        CMD_STREAM, CMD_LINK_1, CMD_LINK_2, CMD_BATTERY, CMD_SERVICE_LOOKUP, CMD_SERVICE_READ, CMD_MODULE,
     )
+
+    /** Per-command payload limits on top of [ALLOWED]. */
+    fun payloadAllowed(cmd: Int, payload: ByteArray): Boolean = when (cmd) {
+        CMD_SERVICE_LOOKUP -> payload.size == 2 && (payload[0].toInt() and 0xFF) in SERVICE_ITEMS && payload[1] == 0x04.toByte()
+        CMD_SERVICE_READ -> payload.size == 2
+        CMD_MODULE -> payload.contentEquals(MODULE_LIST) ||
+            (payload.size == 15 && (payload[11].toInt() and 0xFF) in MODULE_IDS &&
+                payload.contentEquals(moduleCodesRequest(payload[11].toInt() and 0xFF)))
+        else -> true
+    }
+
+    /** `DA 81` module-list payload `4C 00 00 00 AA <n> (<id> 00 01 FF FF)×n` -> module ids. */
+    fun parseModuleList(p: ByteArray): List<Int>? {
+        if (p.size < 6 || (p[4].toInt() and 0xFF) != 0xAA) return null
+        val n = p[5].toInt() and 0xFF
+        return (0 until n).mapNotNull { i -> p.getOrNull(6 + i * 5)?.toInt()?.and(0xFF) }
+    }
+
+    /**
+     * `DA 81` sub-05 payload: `00 01 00 00 AA FF FF <id> 00 <x> <y> 00 <can id:u16> 00 00 <n> 00 04` then 5-byte
+     * records `<dtc hi> <dtc lo> <failure type> <status> 11` until zeros. Null = the module didn't answer
+     * (`02 00 00 00 11 00 00`).
+     */
+    fun parseModuleCodes(p: ByteArray): ModuleReport? {
+        if (p.size < 19 || (p[4].toInt() and 0xFF) != 0xAA) return null
+        fun u(i: Int) = p[i].toInt() and 0xFF
+        val codes = mutableListOf<ModuleDtc>()
+        var i = 19
+        while (i + 4 < p.size && (u(i) != 0 || u(i + 1) != 0)) {
+            codes += ModuleDtc(DtcInfo.decode(u(i), u(i + 1)), u(i + 2), u(i + 3))
+            i += 5
+        }
+        return ModuleReport(u(7), u(12) or (u(13) shl 8), codes)
+    }
+
+    /** The f64 value in a `DA 63` payload (`handle:u16 value:f64LE`). */
+    fun serviceValue(payload: ByteArray): Double? {
+        if (payload.size < 10) return null
+        var bits = 0L
+        for (i in 0 until 8) bits = bits or ((payload[2 + i].toLong() and 0xFF) shl (8 * i))
+        return java.lang.Double.longBitsToDouble(bits).takeIf { it.isFinite() }
+    }
 
     fun checksum(bytes: ByteArray, from: Int = 0, to: Int = bytes.size): Int {
         var s = 0
@@ -51,6 +139,7 @@ object InnovaProtocol {
 
     fun encode(cmd: Int, payload: ByteArray = ByteArray(0)): ByteArray {
         require(cmd in ALLOWED) { "Innova command %02X is not on the read-only allow list".format(cmd) }
+        require(payloadAllowed(cmd, payload)) { "Innova command %02X with this payload is not allowed".format(cmd) }
         require(payload.size <= 255)
         val out = ByteArray(payload.size + 4)
         out[0] = TX_START.toByte()
@@ -279,6 +368,34 @@ class InnovaDriver(
         }
         tryRequest(InnovaProtocol.CMD_CLEAR_PIDS)
         return f?.let { fr -> IntArray(fr.payload.size - 2) { fr.u(it + 2) } }
+    }
+
+    /**
+     * One service-check value (tire pressure, trans temp), raw as the adapter reports it. Stream must be
+     * stopped. Null when the car or adapter has no value right now (tire sensors only report after driving).
+     */
+    suspend fun serviceValue(item: Int): Double? {
+        val h = tryRequest(InnovaProtocol.CMD_SERVICE_LOOKUP, byteArrayOf(item.toByte(), 0x04), timeoutMs = 20_000) ?: return null
+        if (h.type != InnovaProtocol.DATA || h.payload.size < 2 || (h.u(0) == 0 && h.u(1) == 0)) return null
+        val handle = h.payload.copyOf(2)
+        val f = tryRequest(InnovaProtocol.CMD_SERVICE_READ, handle, timeoutMs = 3_000) {
+            it.type == InnovaProtocol.DATA && it.cmd == InnovaProtocol.CMD_SERVICE_READ + 1 &&
+                it.payload.size >= 10 && it.payload[0] == handle[0] && it.payload[1] == handle[1]
+        } ?: return null
+        return InnovaProtocol.serviceValue(f.payload)
+    }
+
+    /** The car's module ids (`80` sub 03). Stream must be stopped. */
+    suspend fun moduleList(): List<Int>? {
+        val f = tryRequest(InnovaProtocol.CMD_MODULE, InnovaProtocol.MODULE_LIST, timeoutMs = 6_000) ?: return null
+        return if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleList(f.payload) else null
+    }
+
+    /** One module's trouble codes (`80` sub 05). Null if the module isn't fitted / didn't answer. */
+    suspend fun moduleCodes(module: Int): ModuleReport? {
+        val f = tryRequest(InnovaProtocol.CMD_MODULE, InnovaProtocol.moduleCodesRequest(module), timeoutMs = 9_000) ?: return null
+        trace("Module %02X reply: %s".format(module, Elm327.hex(f.payload.copyOf(minOf(f.payload.size, 48)))))
+        return if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(f.payload) else null
     }
 
     private fun List<Int>.hexList() = joinToString(" ") { "%02X".format(it) }

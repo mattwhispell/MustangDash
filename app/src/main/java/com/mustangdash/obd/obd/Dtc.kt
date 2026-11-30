@@ -12,7 +12,7 @@ object DtcInfo {
         return "%c%d%X%02X".format(letter, d1, b1 and 0x0F, b2)
     }
 
-    fun describe(code: String): String = KNOWN[code] ?: when {
+    fun describe(code: String): String = KNOWN[code.substringBefore('-')] ?: when {
         code.startsWith("P0") || code.startsWith("P2") -> "Generic powertrain code"
         code.startsWith("P1") -> "Ford-specific powertrain code"
         code.startsWith("C") -> "Chassis (ABS/traction) code"
@@ -85,5 +85,8 @@ object DtcInfo {
         "U0121" to "Lost communication with ABS module",
         "U0140" to "Lost communication with body control module",
         "U0155" to "Lost communication with instrument cluster",
+        "U0256" to "Lost communication with front controls interface module",
+        "U0401" to "Invalid data received from the engine computer (PCM)",
+        "U3003" to "Battery voltage out of range (seen during cranking / low battery)",
     )
 }

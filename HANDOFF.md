@@ -29,14 +29,36 @@
 ## Pick up here
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
    Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.
-2. In the car: Probe tab → "Listen to CAN box" (McuTap) and drive a few minutes; use signals, doors, steering.
-   Stop it, "Package logs", bring back `mcu_<time>.txt`. Then map cmd ids to ProtocolCmd names and decode the
-   payloads; if useful, add a CAN-box data source next to the Innova one.
-   If registration fails, check the service side (system_server services.vdex) for permission/caller checks.
-3. Layout: the theme now lowers the density on wide screens that report less than ~820x470 dp (the Dynavin:
-   1024x600 at 320 dpi → ~512x300 dp). Numbers auto-size to their tiles; the dashboard shows up to 12 tiles.
-   Checked on the emulator at `wm size 1024x600` + `wm density 320` with demo data:
+2. Done 2026-11-29: guided CAN-box capture (decoded in [docs/dynavin-mcu-protocol.md](docs/dynavin-mcu-protocol.md): the
+   CAN box only forwards headlights, reverse, keys, climate and outside temp) and an iPhone capture (full scan and
+   module codes decoded in [docs/innova-protocol.md](docs/innova-protocol.md); tire items came back "not available").
+   Tire pressures: decoded from a capture after a drive (19:00) and added (Vehicle page, read every 5 min
+   between stream windows, ~15 s pause in live data each time). Trans temp comes from the same read (item 2B).
+   Open: which rear tire is item 30 vs 32 (both read 35 psi); confirm when the rears differ.
+   Night of 2026-11-29: module trouble codes on the Codes page (HT500 module scan); gear estimated from rpm/speed
+   (`obd/Gear.kt`, 6R80 ratios × learned k ≈ 21; the CAN box sends no gear, checked while shifting 1-2-3 with
+   SelectShift); G-meter fixed (the 32 g came from fitting a line through speed frames that arrive milliseconds
+   apart: now ≥4 points over ≥0.7 s, capped at 1.3 g, smoothed); timers interpolate threshold crossings, drop runs
+   with >2 s data gaps, and the stream doesn't swap lists or read tires during a run. The head unit has no
+   accelerometer (probe: 0 sensors). Head-unit clock is GMT-4 (1 h ahead of the user's EST).
+   Decoded the leftovers (see docs/dynavin-mcu-protocol.md "Layouts from Dynavin's own structs" and
+   docs/innova-protocol.md "Other commands"): full heartbeat bit map, sound settings, MCU on-time, climate struct
+   order, HT500 `01` = freeze frame, `4A` = VIN + vehicle ids. Added PIDs 03 (fuel system) and 32 (EVAP pressure).
+   Still unknown: HT500 `3F`, tire status items 4B-4E (2.0), climate bytes 0-2 bit positions.
+3. UI overhaul (2026-11-29 evening): dark red/black cluster theme (Roboto Condensed numbers), pages Drive,
+   Performance, Engine, Trip, Vehicle, Codes, CarPlay, Setup, Tools. The theme lowers the density on wide screens
+   that report less than ~800x470 dp (Dynavin 1024x600 at 320 dpi → density ~1.28). Every page is laid out to fit
+   without scrolling (only Engine, Setup's right column and the logs scroll). Checked on the emulator at
+   1024x600/320 and 800x480/160 with demo data:
    `adb shell am start -n com.mustangdash.obd/.MainActivity --ez demo true` (debug builds only).
+   - The CAN box listener (McuTap) now starts with the app and feeds `CarBus` (Vehicle page); recording to a file is
+     Tools → CAN box. Still listen-only.
+   - `motion/Motion.kt`: longitudinal g from the OBD speed slope, lateral g from GPS turn rate (heading worked out
+     from positions), accelerometer used only if present (auto-aligned). Run timers. The session log now lists
+     the device's sensors at startup ("Sensors (n): ..."), which tells us if the Dynavin has an accelerometer.
+   - CarPlay: ZLINK5 (`com.zjinnova.zlink`, system app) owns the iPhone link, video and touch, so it can't be
+     embedded. The CarPlay rail button launches it; optional overlay mini gauges (SYSTEM_ALERT_WINDOW) float on top.
+     Wired CarPlay with Bluetooth still on is untested (wireless turns Bluetooth off).
 4. Python: the desktop has Store Python 3.13 (`python3.13`); laptop: `winget install Python.Python.3.12`,
    then `py -3.12 -m pip install bleak pyserial`.
 
@@ -121,10 +143,13 @@ binder service, content provider, broadcasts, or log files.
 | `app/.../obd/Innova.kt` | Innova framing/checksum, frame parser, read-only command allow list, driver (probe, VIN, link-up, supported PIDs, streaming, one-shot reads, battery) |
 | `app/.../obd/ObdManager.kt` | Scanning (classic-only when no BLE), connect/reconnect loop, init, fake-ELM detection, PID discovery, polling, trip, DTCs, VIN, terminal, BT event logger |
 | `app/.../log/LogStore.kt` | Session log files, export zip + USB copy |
-| `app/.../probe/HeadUnitProbe.kt` | Read-only head-unit survey for the CAN path (copies app oat/vdex + framework code) |
-| `app/.../probe/McuTap.kt` | Passive listener on the `dynavinos` MCU service (register/unregister only), logs to mcu_<time>.txt |
-| `app/.../ui/` | Compose UI: Dash, Data, Codes, Trip, Connect, Terminal, Probe (nav rail scrolls) |
-| `app/src/test/.../ProtocolTest.kt` | Parser/decoder unit tests (8, all passing) |
+| `app/.../probe/HeadUnitProbe.kt` | Read-only head-unit survey (services, devices, sensors, packages; no more code copying) |
+| `app/.../probe/McuTap.kt` | Passive listener on the `dynavinos` MCU service (register only), feeds CarBus; optional recording |
+| `app/.../probe/CarBus.kt` | `McuDecode` (heartbeat, outside temp, climate, keys) + live `CarState` |
+| `app/.../motion/Motion.kt` | G-meter (OBD speed + GPS, optional accelerometer) and run timers |
+| `app/.../carplay/CarPlay.kt` | Launch ZLINK5 + the floating mini-gauge overlay |
+| `app/.../ui/` | Theme, Components, Gauges (tach, arc, G-meter, compass), Drive/Engine/Vehicle/Setup screen files |
+| `app/src/test/` | ProtocolTest, InnovaProtocolTest, McuDecodeTest, MotionTest (21 tests, all passing) |
 | `tools/ble_probe.py` | PC BLE scanner + GATT dump + ELM probe |
 | `tools/btsnoop_extract.py` | Pulls the app↔adapter conversation out of an HCI snoop log |
 

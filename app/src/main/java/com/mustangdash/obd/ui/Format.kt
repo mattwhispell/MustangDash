@@ -15,6 +15,24 @@ data class Metric(
     val convert: (Double) -> Double,
     /** Returns a color level 0=normal 1=warn 2=bad for a *metric* value. */
     val level: (Double) -> Int = { 0 },
+) {
+    /** Short name for tiles. */
+    val short: String get() = SHORT[key] ?: label
+}
+
+private val SHORT = mapOf(
+    "coolant" to "Coolant", "ford_tft" to "Trans temp", "oiltemp" to "Oil temp", "iat" to "Intake air",
+    "ecuvolt" to "Voltage", "d_adapter_v" to "Battery", "fuellevel" to "Fuel level", "d_economy" to "Economy",
+    "throttle" to "Throttle", "load" to "Engine load", "ambient" to "Outside", "maf" to "Airflow", "timing" to "Timing advance",
+    "stft1" to "Short trim B1", "ltft1" to "Long trim B1", "stft2" to "Short trim B2", "ltft2" to "Long trim B2",
+    "baro" to "Barometric", "map" to "Manifold pressure", "absload" to "Absolute load", "cat11" to "Catalyst B1",
+    "cat21" to "Catalyst B2", "fuelpress" to "Fuel pressure", "fuelrate" to "Fuel rate", "d_fuel_lph" to "Fuel flow",
+    "lambda_cmd" to "Commanded λ", "o2_b1s1" to "Wideband B1", "o2_b2s1" to "Wideband B2", "d_afr" to "Air/fuel ratio",
+    "relthrottle" to "Relative throttle", "throttle_b" to "Throttle B", "throttle_cmd" to "Commanded throttle",
+    "pedal_d" to "Pedal D", "pedal_e" to "Pedal E", "o2_b1s2" to "Rear O2 B1", "o2_b2s2" to "Rear O2 B2",
+    "evap" to "EVAP purge", "runtime" to "Run time", "warmups" to "Warm-ups since clear", "dist_mil" to "Distance with CEL on",
+    "dist_clr" to "Distance since clear", "time_clr" to "Time since clear", "d_boost" to "Vacuum",
+    "fuelsys" to "Fuel system", "evap_press" to "EVAP pressure",
 )
 
 object Units {
@@ -61,6 +79,15 @@ object Units {
                 level = { v -> if (v < 11.8 || v > 15.2) 2 else if (v < 12.2) 1 else 0 })
             else -> null
         }
+    }
+
+    /** Values that are states, not numbers. */
+    fun text(key: String, v: Double): String? = when (key) {
+        "fuelsys" -> when (v.toInt()) {
+            1 -> "Open loop (warming up)"; 2 -> "Closed loop"; 4 -> "Open loop (power/decel)"
+            8 -> "Open loop (fault)"; 16 -> "Closed loop (fault)"; 0 -> "Off"; else -> "Code ${v.toInt()}"
+        }
+        else -> null
     }
 
     fun format(v: Double, decimals: Int): String = when (decimals) {
