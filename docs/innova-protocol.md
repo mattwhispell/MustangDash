@@ -98,8 +98,12 @@ exactly these modules. So `06` may not erase after all (or the codes came back).
 
 **Over Classic SPP (car, 2026-11-29 22:02):** long `DA 81` replies sometimes stop short (module 02's 266-byte
 reply lost its last ~20 bytes). Waiting for the rest swallowed the next reply and shifted every later answer by
-one module. `InnovaParser` now hands over a frame that stalled for 300 ms once the next frame starts
-(`InnovaFrame.truncated`), and `moduleCodes` drops any reply whose module id doesn't match the request.
+one module. Replaying the log: modules 02 and 1F each lost the tail of their reply for good (the rest never
+came, even 9 s later); the other long replies arrived in two chunks a few ms apart. Present modules answer in
+~2 s, "not fitted" (`02 00 00 00 11 00 00`) takes ~5.5 s. Fix: `InnovaParser.flushStalled` hands over a frame
+that stalled for 300 ms (`InnovaFrame.truncated`; the driver checks every 250 ms while it waits, and again when
+a new frame starts), and `moduleCodes` keeps a report that names another module as a late reply for that
+module (`takeLateReports`) instead of filing it under the module being asked. Test: `ModuleScanReplayTest`.
 That scan also showed the three stored codes from the afternoon (B11E8, U0256, U3003/U0401) gone.
 
 ## Service checks (`61`), oil reset (`8C`/`8D`/`8E`)

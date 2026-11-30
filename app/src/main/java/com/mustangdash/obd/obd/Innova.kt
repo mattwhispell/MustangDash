@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /** One trouble code from a module scan. [status] is the UDS status byte. */
@@ -123,6 +124,9 @@ object InnovaProtocol {
         return ModuleReport(u(7), u(12) or (u(13) shl 8), codes)
     }
 
+    /** The adapter's "module didn't answer / isn't fitted" reply to `80` sub 05: `02 00 00 00 11 00 00`. */
+    fun isModuleAbsent(p: ByteArray): Boolean = p.size <= 8 && p.firstOrNull() == 0x02.toByte()
+
     /** The f64 value in a `DA 63` payload (`handle:u16 value:f64LE`). */
     fun serviceValue(payload: ByteArray): Double? {
         if (payload.size < 10) return null
@@ -208,19 +212,8 @@ class InnovaParser(private val onFrame: (InnovaFrame) -> Unit, private val onJun
      * [STALL_MS] and a new frame starts, the partial one is delivered as [InnovaFrame.truncated].
      */
     fun feed(bytes: ByteArray, nowMs: Long = System.nanoTime() / 1_000_000) {
-        val stalled = nowMs - lastFeedAt > STALL_MS
+        if (bytes.isNotEmpty() && (bytes[0].toInt() and 0xFF) in FRAME_STARTS) flushStalled(nowMs)
         lastFeedAt = nowMs
-        if (stalled && buf.size >= 4 && bytes.isNotEmpty() &&
-            (bytes[0].toInt() and 0xFF) in setOf(InnovaProtocol.DATA, InnovaProtocol.STATUS) &&
-            (buf[0].toInt() and 0xFF) in setOf(InnovaProtocol.DATA, InnovaProtocol.STATUS)
-        ) {
-            val len = (buf[2].toInt() and 0xFF) or ((buf[3].toInt() and 0xFF) shl 8)
-            if (len <= MAX_LEN && buf.size < 4 + len + 1) {
-                val f = InnovaFrame(buf[0].toInt() and 0xFF, buf[1].toInt() and 0xFF, buf.copyOfRange(4, buf.size), truncated = true)
-                buf = ByteArray(0)
-                onFrame(f)
-            }
-        }
         buf += bytes
         while (true) {
             var start = 0
@@ -238,6 +231,22 @@ class InnovaParser(private val onFrame: (InnovaFrame) -> Unit, private val onJun
         }
     }
 
+    /**
+     * Delivers a partly received frame as [InnovaFrame.truncated] if nothing has arrived for [STALL_MS].
+     * Called when a new frame starts, and by [InnovaDriver] while it waits for an answer: on the car the
+     * missing tail of a long `DA 81` sometimes never comes at all (modules 02 and 1F, 2026-11-29 22:02).
+     * True if a frame was delivered.
+     */
+    fun flushStalled(nowMs: Long = System.nanoTime() / 1_000_000): Boolean {
+        if (nowMs - lastFeedAt <= STALL_MS || buf.size < 4 || (buf[0].toInt() and 0xFF) !in FRAME_STARTS) return false
+        val len = (buf[2].toInt() and 0xFF) or ((buf[3].toInt() and 0xFF) shl 8)
+        if (len > MAX_LEN || buf.size >= 4 + len + 1) return false
+        val f = InnovaFrame(buf[0].toInt() and 0xFF, buf[1].toInt() and 0xFF, buf.copyOfRange(4, buf.size), truncated = true)
+        buf = ByteArray(0)
+        onFrame(f)
+        return true
+    }
+
     private fun drop1() {
         onJunk(buf.copyOfRange(0, 1))
         buf = buf.copyOfRange(1, buf.size)
@@ -246,6 +255,7 @@ class InnovaParser(private val onFrame: (InnovaFrame) -> Unit, private val onJun
     companion object {
         const val MAX_LEN = 4096
         const val STALL_MS = 300L
+        private val FRAME_STARTS = setOf(InnovaProtocol.DATA, InnovaProtocol.STATUS)
     }
 }
 
@@ -268,6 +278,8 @@ class InnovaDriver(
 
     @Volatile var framesReceived = 0L
         private set
+
+    private companion object { const val POLL_MS = 250L }
 
     private val parser = InnovaParser(::onFrame) { junk -> trace("RX junk ${Elm327.hex(junk)}") }
 
@@ -315,7 +327,15 @@ class InnovaDriver(
         try {
             trace("TX ${Elm327.hex(out)}  (Innova %02X)".format(cmd))
             transport.write(out)
-            withTimeout(timeoutMs) { d.await() }
+            withTimeout(timeoutMs) {
+                // Poll so a reply whose tail never comes is still handed over (see InnovaParser.flushStalled).
+                var got: InnovaFrame? = null
+                while (got == null) {
+                    got = withTimeoutOrNull(POLL_MS) { d.await() }
+                    if (got == null) synchronized(parser) { parser.flushStalled() }
+                }
+                got
+            }
         } finally {
             synchronized(this) { waiter = null; pending = null }
         }
@@ -422,17 +442,32 @@ class InnovaDriver(
     var lastModuleAbsent = false
         private set
 
-    /** One module's trouble codes (`80` sub 05). Null if the module isn't fitted / didn't answer. */
+    /** Full module reports that arrived while another module was being asked (late replies), by module id. */
+    private val lateReports = mutableMapOf<Int, ModuleReport>()
+
+    /** Returns and forgets the late module reports collected by [moduleCodes]. */
+    fun takeLateReports(): List<ModuleReport> = synchronized(this) { lateReports.values.toList().also { lateReports.clear() } }
+
+    /**
+     * One module's trouble codes (`80` sub 05). Null if the module isn't fitted / didn't answer. A full report
+     * that names a different module (an earlier module's late reply) is kept for [takeLateReports] and the
+     * wait goes on, so one slow module can't shift every later answer by one.
+     */
     suspend fun moduleCodes(module: Int): ModuleReport? {
         lastModuleAbsent = false
-        val f = tryRequest(InnovaProtocol.CMD_MODULE, InnovaProtocol.moduleCodesRequest(module), timeoutMs = 9_000) ?: return null
-        lastModuleAbsent = f.payload.size <= 8 && f.payload.firstOrNull() == 0x02.toByte()
+        val f = tryRequest(InnovaProtocol.CMD_MODULE, InnovaProtocol.moduleCodesRequest(module), timeoutMs = 9_000) { fr ->
+            if (fr.cmd != InnovaProtocol.CMD_MODULE + 1) return@tryRequest false
+            val other = if (fr.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(fr.payload) else null
+            if (other != null && other.module != module) {
+                trace("Module %02X: late reply from module %02X kept".format(module, other.module))
+                lateReports[other.module] = other
+                false
+            } else true
+        } ?: return null
+        lastModuleAbsent = InnovaProtocol.isModuleAbsent(f.payload)
         trace("Module %02X reply%s: %s".format(module, if (f.truncated) " (truncated)" else "",
             Elm327.hex(f.payload.copyOf(minOf(f.payload.size, 48)))))
-        val r = if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(f.payload) else null
-        // Belt and braces: never file one module's answer under another.
-        if (r != null && r.module != module) { log("Module %02X: got module %02X's reply, ignored".format(module, r.module)); return null }
-        return r
+        return if (f.type == InnovaProtocol.DATA) InnovaProtocol.parseModuleCodes(f.payload) else null
     }
 
     private fun List<Int>.hexList() = joinToString(" ") { "%02X".format(it) }

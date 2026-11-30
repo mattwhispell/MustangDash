@@ -991,6 +991,12 @@ object ObdManager {
                         val r = d.moduleCodes(id)
                         if (r != null) reports += r else if (d.lastModuleAbsent) absentModules += id
                     }
+                    // Replies that came in late (while the next module was asked) still count for their module.
+                    for (late in d.takeLateReports()) if (late.module in ids && reports.none { it.module == late.module }) {
+                        reports += late
+                        absentModules -= late.module
+                    }
+                    reports.sortBy { r -> ids.indexOf(r.module) }
                     log("Module scan: " + reports.joinToString { r -> "%02X:%d".format(r.module, r.codes.size) } +
                         "; no answer from " + absentModules.joinToString(" ") { "%02X".format(it) })
                     val pcm = reports.firstOrNull { it.module == 0x01 }
