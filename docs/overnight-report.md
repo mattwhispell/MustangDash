@@ -4,6 +4,24 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
+## Status as of 01:25 (session 3)
+
+- **Range to empty** on the Trip page (new card next to Instant): fuel level × the 16-gallon tank ÷ your car's own
+  economy (the fill-up trip once it's 25+ miles, otherwise your recent drives together). It uses the calibrated
+  fuel estimate, so entering gallons at a fill-up also makes the range better. The bar under it turns red below 12%.
+  Shows "--" until there's enough driving to know your mpg. Fits at 1024x600 and 800x480 (demo: 339 mi).
+- **Best 0-60 and best 5-60 are now kept.** The head unit force-stops the app at every power-off, so the bests
+  used to vanish after each drive. They're saved now, and every finished run (0-60, 5-60, 60-0, quarter mile) is
+  written to the session log as a "Run: ..." line. Performance → *Reset* clears the peak g's as before; tap it a
+  second time (it says "Clear bests too?") to also clear the saved bests.
+- Code tidy-up, no behaviour change: the rules for when the adapter swaps PID lists, how long each window lasts and
+  when the tire/trans read may run are now in one small, unit-tested file (StreamPlan) instead of inside the
+  connection loop. 62 tests pass.
+- Re-read the drive recorder, USB copy and winter-mode code: no bugs. One limit to know about: the front-defrost
+  button is a toggle and its on/off state isn't decoded yet (no recording with climate presses so far), so if
+  defrost is already on when winter mode runs, winter mode would turn it **off**. Rear defrost is checked first.
+- No new car logs on the USB stick since 22:13, so the climate decode is still waiting for a recording.
+
 ## Status as of 00:17 (session 2)
 
 - **Rolling 5-60 mph timer** on the Performance page (most of your launches are rolling, so 0-60 never fired).
@@ -96,8 +114,16 @@ This report is updated through the day (you asked for work to continue past 3:40
 7. After a drive: Tools → Drives → tap the drive. Does the chart look like the drive you just did?
 8. Next fill-up: fill to the click, then Trip → Since fill-up → *Filled up…* and enter the gallons from the pump.
 9. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
+10. Trip page: after a 25+ mile tank (or a few drives), Range should show a number; does it roughly match the car's
+    own distance-to-empty?
+11. Do a timed run, switch the head unit off and on: Best 0-60 / 5-60 should still be there.
+12. With front defrost already on, start the car with winter mode on: does it switch defrost off? (see above)
 
 ## Needs your decision
+- HT500 command `01` is decoded as the freeze-frame read (RepairSolutions2 sends it), which would let the Codes
+  page show the conditions when a code set. CLAUDE.md still lists `01` as unknown, so it stays off the allow list
+  until you say it's OK to add it.
+- Tank size for the range is 16.0 gal (2013 V6). Range is only as good as the PCM's fuel-level reading near empty.
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change
   them in Setup if you want. If you'd rather have them blank or off by default, say so.
 - The drive recorder is on by default (~1 MB per hour). Turn it off in Tools → Drives if you don't want it.
