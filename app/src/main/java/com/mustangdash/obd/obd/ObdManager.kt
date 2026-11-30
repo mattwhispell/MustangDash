@@ -935,7 +935,8 @@ object ObdManager {
                     if (cycle % 6 == 0) d.batteryVolts()?.let { putValue(Derived.ADAPTER_V, it) }
                     // Tire/trans reads pause live data ~15 s: while stopped (or once 10 min overdue), never mid-run.
                     if (StreamPlan.serviceNow(SystemClock.elapsedRealtime(), nextServiceAt, serviceRequested, carGone,
-                            Motion.runActive, _values.value["speed"], performanceFocus)) readServiceChecks(d)
+                            Motion.runActive, _values.value["speed"], performanceFocus))
+                        readServiceChecks(d, tires = StreamPlan.serviceReadsTires(serviceRequested, _values.value["speed"]))
                 }
                 if (performanceFocus && !innovaRestart) focusRound++
                 cycle++
@@ -956,6 +957,15 @@ object ObdManager {
         return true
     }
 
+    /** Check-engine light (PID 01 byte A bit 7), so the warning banner notices a new MIL without a code read. */
+    private suspend fun readMil(d: InnovaDriver) {
+        d.readOnce(0x01)?.takeIf { it.isNotEmpty() }?.let { a ->
+            val mil = a[0] and 0x80 != 0
+            if (_diag.value.milOn != mil) log("Check-engine light ${if (mil) "ON" else "off"} (${a[0] and 0x7F} stored codes)")
+            _diag.update { it.copy(milOn = mil, storedCount = a[0] and 0x7F) }
+        }
+    }
+
     /** Asks the stream loop to read the tire pressures (and trans temp) at the next pause, soon. */
     fun refreshTires() {
         if (innova == null) { _tires.update { it.copy(status = "Connect to the HT500 to read tire pressures") }; return }
@@ -965,14 +975,26 @@ object ObdManager {
     }
 
     /**
-     * Tire pressures and trans temp through the HT500's service-check reads (~3 s each). Runs between
-     * stream windows with the stream stopped: every 5 min, or 2 min while the sensors haven't reported.
+     * Tire pressures and trans temp through the HT500's service-check reads (~3 s each, the first up to ~12 s). Runs
+     * between stream windows with the stream stopped: every 5 min, or 2 min while the sensors haven't reported.
+     * With [tires] false (the overdue read while moving) only trans temp and the check-engine light are read, so
+     * live data pauses a few seconds instead of 16-31 s; the tires wait for the next stop.
      */
-    private suspend fun readServiceChecks(d: InnovaDriver) {
+    private suspend fun readServiceChecks(d: InnovaDriver, tires: Boolean = true) {
         serviceRequested = false
-        _tires.update { it.copy(reading = true, status = "Reading…") }
         val t0 = SystemClock.elapsedRealtime()
         d.tryRequest(InnovaProtocol.CMD_CLEAR_PIDS)
+        if (!tires) {
+            val tft = d.serviceValue(InnovaProtocol.ITEM_TRANS_TEMP)?.let { it / 16.0 }?.takeIf { it in -40.0..160.0 }
+            tft?.let { putValue("ford_tft", it) }
+            readMil(d)
+            // Tires at the next stop; if the drive goes on, trans again once the usual overdue time has passed.
+            nextServiceAt = SystemClock.elapsedRealtime()
+            log("Trans check while moving in %.1f s: %s".format(Locale.US, (SystemClock.elapsedRealtime() - t0) / 1000.0,
+                tft?.let { "%.1f °C".format(Locale.US, it) } ?: "n/a"))
+            return
+        }
+        _tires.update { it.copy(reading = true, status = "Reading…") }
         fun psi(raw: Double?) = raw?.let { it / 20.0 }?.takeIf { it in 1.0..80.0 }
         val lf = psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_LF))
         // Sensors asleep (car not driven yet): the adapter refuses at once, so don't ask for the rest.
@@ -981,12 +1003,7 @@ object ObdManager {
         val rr = if (lf == null) null else psi(d.serviceValue(InnovaProtocol.ITEM_TIRE_RR))
         val tft = d.serviceValue(InnovaProtocol.ITEM_TRANS_TEMP)?.let { it / 16.0 }?.takeIf { it in -40.0..160.0 }
         tft?.let { putValue("ford_tft", it) }
-        // Check-engine light (PID 01 byte A bit 7), so the warning banner notices a new MIL without a code read.
-        d.readOnce(0x01)?.takeIf { it.isNotEmpty() }?.let { a ->
-            val mil = a[0] and 0x80 != 0
-            if (_diag.value.milOn != mil) log("Check-engine light ${if (mil) "ON" else "off"} (${a[0] and 0x7F} stored codes)")
-            _diag.update { it.copy(milOn = mil, storedCount = a[0] and 0x7F) }
-        }
+        readMil(d)
         val got = listOfNotNull(lf, rf, lr, rr).isNotEmpty()
         _tires.update {
             if (got) TireState(lf, rf, lr, rr, System.currentTimeMillis(), false, "OK")

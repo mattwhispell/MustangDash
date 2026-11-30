@@ -92,4 +92,11 @@ class StreamPlanTest {
         assertFalse("never mid-run, even requested", svc(due + 600_000, req = true, run = true))
         assertFalse("never after the car went away", svc(due + 600_000, req = true, gone = true))
     }
+
+    @Test fun movingServiceReadSkipsTires() {
+        assertTrue(StreamPlan.serviceReadsTires(false, 0.0))
+        assertTrue(StreamPlan.serviceReadsTires(false, null))
+        assertFalse(StreamPlan.serviceReadsTires(false, 110.0))
+        assertTrue(StreamPlan.serviceReadsTires(true, 110.0))   // asked for on the Vehicle page
+    }
 }

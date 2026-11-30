@@ -79,4 +79,11 @@ object StreamPlan {
         val stoppedOk = (speedKmh ?: 0.0) < 3 && !performanceFocus
         return stoppedOk || now >= nextServiceAt + SERVICE_OVERDUE_MS
     }
+
+    /**
+     * Read the tires in this service read? Not when it runs while moving (only once overdue): four tire reads pause
+     * live data 16-31 s, trans temp alone a few seconds, and tire pressures don't need checking at 70 mph. A read the
+     * driver asked for (Vehicle page) always includes them.
+     */
+    fun serviceReadsTires(requested: Boolean, speedKmh: Double?) = requested || (speedKmh ?: 0.0) < 3
 }
