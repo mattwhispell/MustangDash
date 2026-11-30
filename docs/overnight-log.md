@@ -61,3 +61,7 @@
 - 00:09 Engine off (no live data 8 s): fast readings (rpm, speed, throttle, load, MAF...) and derived
   economy/boost/AFR/gear are cleared so the gauges show "--" instead of the last values; temps/fuel stay. No !! on
   value lookups anywhere. Green. Untested on the car.
+- 00:10 Log scan of all 11 car session logs for errors: 183 "connect failed (null)/InvocationTargetException"
+  lines, all at 16:16-16:53 with the head unit's Bluetooth off (already fixed earlier: the loop now waits for BT).
+  Link-lost lines are the head unit restarting BT (known). Connect failures now log the real cause (unwrapped) and
+  "(Bluetooth is off)". Green.

@@ -42,7 +42,7 @@ class ClassicTransport(
         } catch (e: IOException) {
             if (closedByUs) throw e
             // Some clones only answer on channel 1 via the hidden API.
-            log("SPP: standard connect failed (${e.message}), trying channel 1")
+            log("SPP: standard connect failed (${e.message ?: e.javaClass.simpleName}), trying channel 1")
             val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
             open(m.invoke(device, 1) as BluetoothSocket)
         }

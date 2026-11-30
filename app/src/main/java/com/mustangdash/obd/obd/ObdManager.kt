@@ -548,7 +548,9 @@ object ObdManager {
                     } catch (e: CancellationException) {
                         t.close(); throw e
                     } catch (e: Throwable) {
-                        log("Connect failed: ${e.message ?: e.javaClass.simpleName}")
+                        // The channel-1 fallback goes through reflection: log the real cause, not InvocationTargetException.
+                        val why = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+                        log("Connect failed: ${why.message ?: why.javaClass.simpleName}" + if (!a.isEnabled) " (Bluetooth is off)" else "")
                         t.close()
                         continue
                     }
