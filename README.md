@@ -13,7 +13,7 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
 - **Drive**: tach with speed, RPM, the estimated gear and a shift light (lamps, then a flashing bezel at the shift
   point set in Setup), plus six key values (coolant, trans temp, voltage, fuel, mpg, intake air)
 - **Performance**: G-meter (from the OBD speed and GPS heading, or an accelerometer if the device has one), peak g,
-  estimated power and torque, and run timers (0-30, 0-60, 60-0, quarter mile with trap speed). While this page is
+  estimated power and torque, and run timers (0-30, 0-60, rolling 5-60, 60-0, quarter mile with trap speed). While this page is
   open the adapter streams only RPM/speed/throttle/airflow, so speed updates about twice as often; "Stop fully to arm".
 - **Engine**: every sensor the PCM reports, grouped (temperatures, fuel and trims, air and ignition, electrical, counters)
 - **Trip**: This drive / Since fill-up / Trip A (saved across restarts; a fill-up is spotted from the fuel level),

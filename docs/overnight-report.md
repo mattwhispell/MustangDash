@@ -4,6 +4,17 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
+## Status as of 00:10 (second checkpoint)
+
+- **Rolling 5-60 mph timer** on the Performance page (most of your launches are rolling, so 0-60 never fired).
+  It arms whenever you're under 5 mph without a full stop ("Armed: rolling 5-60"), times from the moment speed
+  passes 5 mph until 60, and shows the time live. Lifting off (speed drops 5 mph below its best) or a data gap over
+  2 s cancels it. The Runs card now shows 0-30 | 5-60 roll, 0-60, Best 0-60 | Best 5-60, 60-0, ¼ mile; it fits at
+  1024x600 and 800x480. During a run the adapter's list isn't swapped, so no 1.2 s gap cuts it.
+  Replaying all four of your driving logs gives no 5-60: the one hard pull (20:54) had a 3 s gap at the start.
+- Removed the dead "repeated RPM/speed" code (no behaviour change).
+- Checked Trip and Tools → Drives at 800x480: both fit.
+
 ## Status as of 23:15 (first checkpoint)
 
 ### Fixed from your car logs
@@ -57,7 +68,9 @@ This report is updated through the day (you asked for work to continue past 3:40
 4. Trip page after two drives: does *This drive* reset after the car sat 10+ minutes, and does *Recent drives*
    show the earlier one?
 5. Turn the headlights on: the dash should dim.
-6. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
+6. Performance page, creep under 5 mph (it should say "Armed: rolling 5-60"), then accelerate to 60 where it's
+   safe and legal: a 5-60 time should appear.
+7. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
 
 ## Needs your decision
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change

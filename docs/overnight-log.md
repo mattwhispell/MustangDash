@@ -41,3 +41,4 @@
 - 00:06 Replayed all 4 driving logs through the new timer: no 5-60 anywhere (the only hard pull has a 3 s gap), as expected.
 - 00:08 Rolling run keeps the stream list steady (Motion.runActive includes it), live "5-60 · x s" text, and an
   "Armed: rolling 5-60" hint while creeping under 5 mph. Tests extended; build + tests green.
+- 00:11 Rolling wrap-up #3: report/README/HANDOFF updated, build + tests green, pushed, APK to E:.
