@@ -40,6 +40,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 import com.mustangdash.obd.motion.Motion
 import com.mustangdash.obd.probe.CarBus
+import com.mustangdash.obd.trip.TripLog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,15 +111,6 @@ data class DiagState(
     val progress: String? = null,
 )
 
-data class TripState(
-    val distanceKm: Double = 0.0,
-    val fuelL: Double = 0.0,
-    val maxSpeedKmh: Double = 0.0,
-    val maxRpm: Double = 0.0,
-    val startedAt: Long = SystemClock.elapsedRealtime(),
-    /** Seconds with the car moving, for the average speed. */
-    val movingS: Double = 0.0,
-)
 
 @SuppressLint("MissingPermission")
 object ObdManager {
@@ -156,8 +148,6 @@ object ObdManager {
     private val _diag = MutableStateFlow(DiagState())
     val diag: StateFlow<DiagState> = _diag.asStateFlow()
 
-    private val _trip = MutableStateFlow(TripState())
-    val trip: StateFlow<TripState> = _trip.asStateFlow()
 
     private val _tires = MutableStateFlow(TireState())
     val tires: StateFlow<TireState> = _tires.asStateFlow()
@@ -1165,7 +1155,8 @@ object ObdManager {
 
     private val gearEstimator = GearEstimator()
 
-    private fun updateDerived(dt: Double) {
+    /** [record] = false in demo mode, so made-up driving never lands in the saved trips. */
+    private fun updateDerived(dt: Double, record: Boolean = true) {
         val v = _values.value
         val speed = v["speed"] ?: 0.0
         val maf = v["maf"]
@@ -1181,18 +1172,10 @@ object ObdManager {
         val rpm = v["rpm"] ?: 0.0
         val gear = gearEstimator.update(v["rpm"], v["speed"])
         if (gear != null) putValue(Derived.GEAR, gear.toDouble()) else if (v.containsKey(Derived.GEAR)) _values.update { it - Derived.GEAR }
-        _trip.update { t ->
-            t.copy(
-                distanceKm = t.distanceKm + speed * dt / 3600.0,
-                fuelL = t.fuelL + (lph ?: 0.0) * dt / 3600.0,
-                maxSpeedKmh = maxOf(t.maxSpeedKmh, speed),
-                maxRpm = maxOf(t.maxRpm, rpm),
-                movingS = t.movingS + if (speed > 2) dt else 0.0,
-            )
-        }
+        if (record) TripLog.add(dt, speed, lph, rpm, v["fuellevel"])
     }
 
-    fun resetTrip() { _trip.value = TripState() }
+
 
     /**
      * Debug builds only (see MainActivity): fills the screens with plausible values so the layout can
@@ -1206,6 +1189,7 @@ object ObdManager {
         _state.value = ConnState.Live("Demo", "demo data")
         _vin.value = "DEMO0000000000000"
         CarBus.demo()
+        TripLog.demo()
         _tires.value = TireState(35.8, 38.3, 34.8, 35.0, System.currentTimeMillis(), false, "OK")
         // The module codes from the 2026-11-29 scans (all stored, none active).
         _diag.value = DiagState(milOn = false, readAt = "demo",
@@ -1228,7 +1212,7 @@ object ObdManager {
                     "fuellevel" to 88.6, "baro" to 95.0, "ambient" to 9.0, "runtime" to 123.0 + t,
                     "dist_clr" to 7261.0, "throttle_cmd" to 3.5, Derived.ADAPTER_V to 14.45, "ford_tft" to 73.4, "fuelsys" to 2.0, "evap_press" to -112.5,
                 ).forEach { (k, v) -> putValue(k, v) }
-                updateDerived(0.1)
+                updateDerived(0.1, record = false)
                 Motion.demoTick(t)
                 _pollRate.value = 9.5
                 delay(100)

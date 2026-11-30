@@ -2,6 +2,13 @@ package com.mustangdash.obd.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import java.util.Locale
+import java.util.Date
+import java.text.SimpleDateFormat
+import com.mustangdash.obd.trip.TripLog
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,56 +123,92 @@ fun EngineScreen() {
 
 @Composable
 fun TripScreen() {
-    val trip by ObdManager.trip.collectAsState()
+    val drive by TripLog.drive.collectAsState()
+    val fill by TripLog.fill.collectAsState()
+    val tripA by TripLog.tripA.collectAsState()
+    val history by TripLog.history.collectAsState()
     val imperial by ObdManager.imperial.collectAsState()
     val values by ObdManager.values.collectAsState()
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(Unit) { while (true) { delay(1_000); now = SystemClock.elapsedRealtime() } }
+    var sel by rememberSaveable { mutableIntStateOf(0) }
+    val trip = listOf(drive, fill, tripA)[sel]
 
     val dist = Units.dist(trip.distanceKm, imperial)
     val fuel = if (imperial) trip.fuelL * Units.L_TO_GAL else trip.fuelL
-    val avg = when {
-        trip.fuelL < 0.01 || trip.distanceKm < 0.1 -> null
-        imperial -> dist / fuel
-        else -> trip.fuelL / trip.distanceKm * 100
-    }
-    val avgSpeed = if (trip.movingS > 10) Units.speed(trip.distanceKm / (trip.movingS / 3600), imperial) else null
-    val elapsed = (now - trip.startedAt) / 1000
+    val avg = if (imperial) trip.mpg() else trip.lPer100()
+    val avgSpeed = trip.avgKmh()?.let { Units.speed(it, imperial) }
+    val driveS = trip.liveS.toLong()
     val econ = Units.metric(Derived.ECONOMY, imperial)
     val inst = values[Derived.ECONOMY]?.let { econ?.convert?.invoke(it) }
+    val econUnit = if (imperial) "mpg" else "L/100km"
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Headline: average economy, big
-        Row(Modifier.fillMaxWidth().weight(1.2f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DashCard(Modifier.weight(1.3f).fillMaxHeight(), title = "Average economy") {
-                StatBlock("", avg?.let { "%.1f".format(it) } ?: "--", if (imperial) "mpg" else "L/100km",
-                    Modifier.weight(1f).fillMaxWidth(), sample = "88.8", highlight = true)
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(2.1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Which trip: tabs, plus that trip's own action.
+            Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("This drive", "Since fill-up", "Trip A").forEachIndexed { i, label ->
+                    val on = i == sel
+                    Box(
+                        Modifier.fillMaxHeight().clip(CardShape).background(if (on) DashColors.PanelHi else DashColors.Panel)
+                            .border(1.dp, if (on) DashColors.Accent else DashColors.Border, CardShape)
+                            .clickable { sel = i }.padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                        color = if (on) DashColors.Text else DashColors.Dim) }
+                }
+                Spacer(Modifier.weight(1f))
+                when (sel) {
+                    1 -> OutlinedButton(onClick = { TripLog.resetFill() }, Modifier.height(36.dp)) { Text("Filled up", fontSize = 13.sp) }
+                    2 -> OutlinedButton(onClick = { TripLog.resetTripA() }, Modifier.height(36.dp)) { Text("Reset", fontSize = 13.sp) }
+                }
             }
-            DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Instant economy") {
-                StatBlock("", inst?.let { "%.1f".format(it) } ?: "--", econ?.unit ?: "", Modifier.weight(1f).fillMaxWidth(), sample = "88.8")
-                LevelBar(frac(inst, econ?.min ?: 0.0, econ?.max ?: 50.0))
+            Row(Modifier.fillMaxWidth().weight(1.2f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DashCard(Modifier.weight(1.3f).fillMaxHeight(), title = "Average economy") {
+                    StatBlock("", avg?.let { "%.1f".format(it) } ?: "--", econUnit, Modifier.weight(1f).fillMaxWidth(), sample = "88.8", highlight = true)
+                }
+                DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Instant") {
+                    StatBlock("", inst?.let { "%.1f".format(it) } ?: "--", econ?.unit ?: "", Modifier.weight(1f).fillMaxWidth(), sample = "88.8")
+                    LevelBar(frac(inst, econ?.min ?: 0.0, econ?.max ?: 50.0))
+                }
             }
-        }
-        val cells = listOf(
-            Triple("Distance", "%.1f".format(dist), if (imperial) "mi" else "km"),
-            Triple("Fuel used", "%.2f".format(fuel), if (imperial) "gal" else "L"),
-            Triple("Trip time", "%d:%02d".format(elapsed / 3600, elapsed / 60 % 60), "h:m"),
-            Triple("Avg speed", avgSpeed?.let { "%.0f".format(it) } ?: "--", if (imperial) "mph" else "km/h"),
-            Triple("Top speed", "%.0f".format(Units.speed(trip.maxSpeedKmh, imperial)), if (imperial) "mph" else "km/h"),
-            Triple("Peak RPM", "%,.0f".format(trip.maxRpm), "rpm"),
-        )
-        cells.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { (label, v, unit) ->
-                    DashCard(Modifier.weight(1f).fillMaxHeight()) {
-                        StatBlock(label, v, unit, Modifier.weight(1f).fillMaxWidth(), sample = "888.8")
+            val cells = listOf(
+                Triple("Distance", "%.1f".format(dist), if (imperial) "mi" else "km"),
+                Triple("Fuel used", "%.2f".format(fuel), if (imperial) "gal" else "L"),
+                Triple("Drive time", "%d:%02d".format(driveS / 3600, driveS / 60 % 60), "h:m"),
+                Triple("Avg speed", avgSpeed?.let { "%.0f".format(it) } ?: "--", if (imperial) "mph" else "km/h"),
+                Triple("Top speed", "%.0f".format(Units.speed(trip.maxSpeedKmh, imperial)), if (imperial) "mph" else "km/h"),
+                Triple("Peak RPM", "%,.0f".format(trip.maxRpm), "rpm"),
+            )
+            cells.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { (label, v, unit) ->
+                        DashCard(Modifier.weight(1f).fillMaxHeight()) {
+                            StatBlock(label, v, unit, Modifier.weight(1f).fillMaxWidth(), sample = "888.8")
+                        }
                     }
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { ObdManager.resetTrip() }, Modifier.height(36.dp)) { Text("Reset trip", fontSize = 13.sp) }
-            Text("Fuel is worked out from the airflow, so economy is an estimate.", fontSize = 11.sp, color = DashColors.Faint)
+        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Recent drives") {
+            if (history.isEmpty()) Text("Each drive is saved here when the next one starts (10 min without data).",
+                fontSize = 12.sp, color = DashColors.Dim)
+            val f = remember { SimpleDateFormat("EEE h:mm a", Locale.US) }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(history) { d ->
+                    val e = if (imperial) d.mpg() else d.lPer100()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(f.format(Date(d.startedAt)), fontSize = 13.sp, color = DashColors.Text, maxLines = 1)
+                            Text("%.1f %s · %d min".format(Units.dist(d.distanceKm, imperial), if (imperial) "mi" else "km", (d.liveS / 60).toInt()),
+                                fontSize = 11.sp, color = DashColors.Dim, maxLines = 1)
+                        }
+                        Text(e?.let { "%.1f".format(it) } ?: "--", fontSize = 20.sp, fontFamily = DashFonts.Condensed,
+                            fontWeight = FontWeight.Bold, color = DashColors.Text)
+                        Text(" $econUnit", fontSize = 10.sp, color = DashColors.Dim)
+                    }
+                }
+            }
+            Text("Fuel comes from airflow, so economy is an estimate.", fontSize = 10.sp, color = DashColors.Faint, maxLines = 2)
         }
     }
 }

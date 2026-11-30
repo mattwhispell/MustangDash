@@ -1,0 +1,204 @@
+package com.mustangdash.obd.trip
+
+import android.content.Context
+import com.mustangdash.obd.log.LogStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.util.Locale
+
+/** Running totals for one trip / drive / fill-up. Times are wall-clock ms. */
+data class TripTotals(
+    val startedAt: Long = 0L,
+    val lastAt: Long = 0L,
+    val distanceKm: Double = 0.0,
+    val fuelL: Double = 0.0,
+    /** Seconds with the car moving, for the average speed. */
+    val movingS: Double = 0.0,
+    /** Seconds with live data. */
+    val liveS: Double = 0.0,
+    val maxSpeedKmh: Double = 0.0,
+    val maxRpm: Double = 0.0,
+) {
+    val empty: Boolean get() = liveS <= 0.0
+
+    fun add(now: Long, dtS: Double, kmh: Double, lph: Double?, rpm: Double): TripTotals = copy(
+        startedAt = if (startedAt == 0L) now else startedAt,
+        lastAt = now,
+        distanceKm = distanceKm + kmh * dtS / 3600.0,
+        fuelL = fuelL + (lph ?: 0.0) * dtS / 3600.0,
+        movingS = movingS + if (kmh > 2) dtS else 0.0,
+        liveS = liveS + dtS,
+        maxSpeedKmh = maxOf(maxSpeedKmh, kmh),
+        maxRpm = maxOf(maxRpm, rpm),
+    )
+
+    /** US mpg, or null when too little was driven to say. */
+    fun mpg(): Double? = if (fuelL < 0.02 || distanceKm < 0.2) null else (distanceKm / 1.609344) / (fuelL / 3.785411784)
+
+    fun lPer100(): Double? = if (fuelL < 0.02 || distanceKm < 0.2) null else fuelL / distanceKm * 100
+
+    fun avgKmh(): Double? = if (movingS > 10) distanceKm / (movingS / 3600) else null
+
+    fun encode(): String = listOf(startedAt, lastAt, distanceKm, fuelL, movingS, liveS, maxSpeedKmh, maxRpm)
+        .joinToString(" ") { it.toString() }   // Double.toString round-trips exactly
+
+    companion object {
+        fun decode(s: String): TripTotals? = try {
+            val p = s.trim().split(" ")
+            TripTotals(p[0].toLong(), p[1].toLong(), p[2].toDouble(), p[3].toDouble(), p[4].toDouble(),
+                p[5].toDouble(), p[6].toDouble(), p[7].toDouble())
+        } catch (_: Throwable) { null }
+    }
+}
+
+/**
+ * Pure bookkeeping for [TripLog] (unit-tested): a new drive starts after [NEW_DRIVE_GAP_MS] without live data
+ * (the head unit kills the app at power-off, so "the app restarted" alone says nothing); the finished drive
+ * goes into [history]. A fuel-level jump of [FILL_JUMP_PCT] while stopped is a fill-up.
+ */
+class TripBook(
+    var drive: TripTotals = TripTotals(),
+    var fill: TripTotals = TripTotals(),
+    var tripA: TripTotals = TripTotals(),
+    val history: MutableList<TripTotals> = mutableListOf(),
+    /** Last fuel level (%) seen, to spot a fill-up (a jump of [FILL_JUMP_PCT] that shows up while stopped). */
+    var stopFuelPct: Double? = null,
+) {
+    /** Returns a log line when something notable happened (new drive, fill-up). */
+    fun add(now: Long, dtS: Double, kmh: Double, lph: Double?, rpm: Double, fuelPct: Double?): String? {
+        var note: String? = null
+        if (!drive.empty && now - drive.lastAt > NEW_DRIVE_GAP_MS) {
+            note = closeDrive()
+        }
+        if (fuelPct != null) {
+            val before = stopFuelPct
+            if (kmh < 1 && before != null && fuelPct - before >= FILL_JUMP_PCT) {
+                fill = TripTotals()
+                note = listOfNotNull(note, "Fill-up detected (fuel %.0f%% → %.0f%%); fill-up trip reset".format(Locale.US, before, fuelPct)).joinToString("; ")
+            }
+            stopFuelPct = fuelPct
+        }
+        drive = drive.add(now, dtS, kmh, lph, rpm)
+        fill = fill.add(now, dtS, kmh, lph, rpm)
+        tripA = tripA.add(now, dtS, kmh, lph, rpm)
+        return note
+    }
+
+    private fun closeDrive(): String {
+        val d = drive
+        if (d.distanceKm >= 0.1) {
+            history.add(0, d)
+            while (history.size > MAX_HISTORY) history.removeAt(history.lastIndex)
+        }
+        drive = TripTotals()
+        return "New drive (last one: %.1f km, %s)".format(Locale.US, d.distanceKm, d.mpg()?.let { "%.1f mpg".format(Locale.US, it) } ?: "no fuel data")
+    }
+
+    fun encode(): String = buildString {
+        appendLine("v1")
+        appendLine("drive ${drive.encode()}")
+        appendLine("fill ${fill.encode()}")
+        appendLine("tripA ${tripA.encode()}")
+        stopFuelPct?.let { appendLine("stopfuel %.2f".format(Locale.US, it)) }
+        history.forEach { appendLine("hist ${it.encode()}") }
+    }
+
+    companion object {
+        const val NEW_DRIVE_GAP_MS = 10 * 60_000L
+        const val FILL_JUMP_PCT = 15.0
+        const val MAX_HISTORY = 20
+
+        fun decode(text: String): TripBook {
+            val b = TripBook()
+            for (line in text.lines()) {
+                val sp = line.indexOf(' ')
+                if (sp < 0) continue
+                val key = line.substring(0, sp); val rest = line.substring(sp + 1)
+                when (key) {
+                    "drive" -> TripTotals.decode(rest)?.let { b.drive = it }
+                    "fill" -> TripTotals.decode(rest)?.let { b.fill = it }
+                    "tripA" -> TripTotals.decode(rest)?.let { b.tripA = it }
+                    "stopfuel" -> b.stopFuelPct = rest.trim().toDoubleOrNull()
+                    "hist" -> TripTotals.decode(rest)?.let { b.history += it }
+                }
+            }
+            return b
+        }
+    }
+}
+
+/** The trip computer's saved state: this drive, since fill-up, trip A and recent drives. Survives restarts. */
+object TripLog {
+    private var file: File? = null
+    private val book = TripBook()
+    private var lastSave = 0L
+
+    private val _drive = MutableStateFlow(TripTotals())
+    val drive: StateFlow<TripTotals> = _drive.asStateFlow()
+    private val _fill = MutableStateFlow(TripTotals())
+    val fill: StateFlow<TripTotals> = _fill.asStateFlow()
+    private val _tripA = MutableStateFlow(TripTotals())
+    val tripA: StateFlow<TripTotals> = _tripA.asStateFlow()
+    private val _history = MutableStateFlow<List<TripTotals>>(emptyList())
+    val history: StateFlow<List<TripTotals>> = _history.asStateFlow()
+
+    fun init(ctx: Context) {
+        val f = File(ctx.filesDir, "trips.txt")
+        file = f
+        if (f.isFile) try {
+            val b = TripBook.decode(f.readText())
+            synchronized(book) {
+                book.drive = b.drive; book.fill = b.fill; book.tripA = b.tripA; book.stopFuelPct = b.stopFuelPct
+                book.history.clear(); book.history += b.history
+            }
+        } catch (_: Throwable) {}
+        publish()
+    }
+
+    /** Called with each derived-value update while live data flows (not in demo mode). */
+    fun add(dtS: Double, kmh: Double, lph: Double?, rpm: Double, fuelPct: Double?, now: Long = System.currentTimeMillis()) {
+        if (dtS <= 0 || dtS > 5) return   // a pause in the data isn't driving time
+        val note = synchronized(book) { book.add(now, dtS, kmh, lph, rpm, fuelPct) }
+        note?.let { LogStore.write(it) }
+        publish()
+        if (note != null || now - lastSave > 30_000) save(now)
+    }
+
+    /** Debug demo: plausible numbers on screen, nothing saved. */
+    fun demo() {
+        val now = System.currentTimeMillis()
+        _drive.value = TripTotals(now - 1_380_000, now, 21.4, 1.71, 1_240.0, 1_380.0, 118.0, 5_210.0)
+        _fill.value = TripTotals(now - 5 * 86_400_000L, now, 212.6, 20.9, 14_800.0, 16_900.0, 131.0, 6_300.0)
+        _tripA.value = TripTotals(now - 9 * 86_400_000L, now, 388.0, 38.6, 27_000.0, 30_500.0, 131.0, 6_300.0)
+        _history.value = List(6) { i ->
+            val km = listOf(14.2, 6.8, 33.9, 3.1, 18.7, 9.4)[i]
+            TripTotals(now - (i + 1) * 20_000_000L, now - (i + 1) * 20_000_000L + 900_000, km, km / listOf(9.8, 7.1, 11.2, 5.4, 9.1, 8.0)[i],
+                800.0, 900.0, 100.0, 4_000.0)
+        }
+    }
+
+    fun resetTripA() = mutate { it.tripA = TripTotals() }
+    fun resetFill() = mutate { it.fill = TripTotals(); LogStore.write("Fill-up trip reset by hand") }
+
+    private fun mutate(f: (TripBook) -> Unit) {
+        synchronized(book) { f(book) }
+        publish(); save(System.currentTimeMillis())
+    }
+
+    private fun publish() = synchronized(book) {
+        _drive.value = book.drive; _fill.value = book.fill; _tripA.value = book.tripA; _history.value = book.history.toList()
+    }
+
+    private fun save(now: Long) {
+        lastSave = now
+        val f = file ?: return
+        val text = synchronized(book) { book.encode() }
+        try {
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        } catch (_: Throwable) {}
+    }
+}

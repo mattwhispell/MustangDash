@@ -18,3 +18,4 @@
   RPM/speed" did nothing. Removed that mode. New Performance focus (Performance page open → list 0C 0D 11 10, no swaps,
   no tire reads) + "Stop fully to arm / Armed" hint (backlog 8). Emulator 1024x600 checked. Untested on the car.
 - 23:01 Backlog 3: nothing new to decode (all MCU ids and Innova frames in the logs already explained). Backlog 4 done: warnings banner/chime/Setup card (+ shift-light and night-dim settings for item 5), MIL re-read every 5 min. Emulator checked (banner, Setup card). Owner (live, ~23:05): keep going through the morning and day, no stop time.
+- 23:10 Backlog 5 done: shift light (lamps + flashing bezel) and night dim; Performance footnote shortened (was clipped at 800x480). Emulator both sizes.
