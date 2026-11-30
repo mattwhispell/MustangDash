@@ -24,7 +24,12 @@ class GearEstimator {
     fun update(rpm: Double?, kmh: Double?): Int? {
         val g = raw(rpm, kmh)
         if (g == null) {
-            if (++misses >= 6) { last = null; candidate = null }
+            // Far more rpm per km/h than the held gear (slowing down with the converter unlocked, or a kickdown):
+            // that gear is gone, so don't keep showing it. A ratio falling toward the next gear (upshift) still holds.
+            val held = last
+            val dropped = held != null && rpm != null && kmh != null && rpm >= 500 &&
+                (kmh < 8 || rpm / kmh > 1.25 * k * RATIOS[held - 1])
+            if (dropped || ++misses >= 6) { last = null; candidate = null }
             return last
         }
         misses = 0

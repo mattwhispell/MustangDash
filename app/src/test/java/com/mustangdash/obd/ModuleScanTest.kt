@@ -98,4 +98,16 @@ class GearRealDriveTest {
         }
         assertEquals(listOf(1, 2, 3, 4, 5, 6), shown)
     }
+
+    /** Car log 20:37: braking in 5th, then an 800 rpm / 20 km/h pair. It used to show "5" for another 1.5 s. */
+    @Test fun dropsHeldGearWhenSlowingDown() {
+        val g = GearEstimator()
+        repeat(3) { g.update(850.0, 47.0) }
+        assertEquals(5, g.update(850.0, 47.0))
+        assertNull(g.update(797.0, 20.0))
+        // An upshift's in-between ratio keeps the held gear.
+        repeat(3) { g.update(4000.0, 82.0) }          // 48.8 rpm per km/h = 2nd
+        assertEquals(2, g.update(4000.0, 82.0))
+        assertEquals(2, g.update(3400.0, 84.0))       // 40.5: between 2nd and 3rd, shifting
+    }
 }
