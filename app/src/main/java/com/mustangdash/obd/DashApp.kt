@@ -19,7 +19,8 @@ class DashApp : Application() {
             Thread.sleep(300)   // let the log thread flush
             previous?.uncaughtException(t, e)
         }
-        com.mustangdash.obd.trip.TripLog.init(this)   // saved trips, before live data can arrive
+        com.mustangdash.obd.trip.TripLog.init(this)
+        com.mustangdash.obd.trip.DriveRecorder.init(this)   // saved trips, before live data can arrive
         ObdManager.init(this)
         CarPlay.init(this)
         McuTap.start(this)      // passive CAN box listener (Dynavin only; no-op elsewhere)

@@ -1172,7 +1172,11 @@ object ObdManager {
         val rpm = v["rpm"] ?: 0.0
         val gear = gearEstimator.update(v["rpm"], v["speed"])
         if (gear != null) putValue(Derived.GEAR, gear.toDouble()) else if (v.containsKey(Derived.GEAR)) _values.update { it - Derived.GEAR }
-        if (record) TripLog.add(dt, speed, lph, rpm, v["fuellevel"])
+        if (record) {
+            TripLog.add(dt, speed, lph, rpm, v["fuellevel"])
+            val m = Motion.state.value
+            com.mustangdash.obd.trip.DriveRecorder.sample(_values.value, m.longG, m.latG, lph)
+        }
     }
 
 

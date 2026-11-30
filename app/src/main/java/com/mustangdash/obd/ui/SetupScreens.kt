@@ -58,6 +58,13 @@ import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.probe.HeadUnitProbe
 import com.mustangdash.obd.probe.McuTap
 import com.mustangdash.obd.warn.Warnings
+import java.util.Locale
+import java.util.Date
+import java.text.SimpleDateFormat
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.mustangdash.obd.trip.DriveFile
+import com.mustangdash.obd.trip.DriveRecorder
 
 // ------------------------------------------------------------------------------ Settings
 
@@ -234,7 +241,7 @@ fun ToolsScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Terminal", "CAN box", "Head-unit probe").forEachIndexed { i, t ->
+            listOf("Terminal", "Drives", "CAN box", "Head-unit probe").forEachIndexed { i, t ->
                 val on = tab == i
                 Box(
                     Modifier.clip(CardShape).background(if (on) DashColors.AccentDeep else DashColors.Panel)
@@ -246,8 +253,54 @@ fun ToolsScreen() {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 0 -> TerminalPane()
-                1 -> CanBoxPane()
+                1 -> DrivesPane()
+                2 -> CanBoxPane()
                 else -> ProbePane()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrivesPane() {
+    val on by DriveRecorder.enabled.collectAsState()
+    val status by DriveRecorder.status.collectAsState()
+    val imperial by ObdManager.imperial.collectAsState()
+    var drives by remember { mutableStateOf<List<DriveFile>?>(null) }
+    LaunchedEffect(status.substringBefore(" (")) {
+        drives = withContext(Dispatchers.IO) { try { DriveRecorder.recent() } catch (_: Throwable) { emptyList() } }
+    }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Drive recorder") {
+            SwitchRow("Record every drive", on) { DriveRecorder.setEnabled(it) }
+            Text(status, fontSize = 13.sp, color = if (status.startsWith("Recording")) DashColors.AccentGlow else DashColors.Dim)
+            Text("One CSV per drive (4 rows a second: speed, rpm, throttle, load, airflow, coolant, trans, volts, gear, " +
+                "g-forces, fuel rate; no GPS position) in ${DriveRecorder.dir().absolutePath}. It is copied to the USB " +
+                "stick with the logs. About 1 MB per hour of driving; the newest 60 drives are kept.",
+                fontSize = 12.sp, color = DashColors.Dim)
+        }
+        DashCard(Modifier.weight(1.4f).fillMaxHeight(), title = "Recent drives") {
+            val list = drives
+            when {
+                list == null -> Text("Loading…", color = DashColors.Dim)
+                list.isEmpty() -> Hint("No recorded drives yet.")
+                else -> {
+                    val f = remember { SimpleDateFormat("EEE MMM d, h:mm a", Locale.US) }
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(list, key = { it.file.name }) { d ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.format(Date(d.startedAt)), fontSize = 14.sp, maxLines = 1)
+                                    Text("${d.file.name} · ${d.sizeKb} KB · %,d rows".format(d.rows), fontSize = 11.sp, color = DashColors.Dim, maxLines = 1)
+                                }
+                                Text("%.1f %s".format(Units.dist(d.distanceKm, imperial), if (imperial) "mi" else "km"),
+                                    fontSize = 16.sp, fontFamily = DashFonts.Condensed, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(12.dp))
+                                Text("top %.0f".format(Units.speed(d.maxKmh, imperial)), fontSize = 13.sp, color = DashColors.Dim)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
