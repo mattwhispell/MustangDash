@@ -23,6 +23,8 @@ This report is updated through the day (you asked for work to continue past 3:40
 - **Fixed a false "Not charging" alarm:** after the engine stops with the head unit still on, the app kept the last
   RPM, thought the engine was running, and the resting battery (~12.2 V) would have raised a critical warning and
   chime. Now RPM must be under 10 s old to count, and any reading older than 6 minutes is ignored by the warnings.
+- With the engine off (no live data for 8 s) the RPM/speed/throttle gauges now show "--" instead of freezing on
+  the last value. Temperatures and fuel level keep their last reading.
 - 0-60 timing now ends when you lift (like the 5-60), instead of staying "running" 40 s after every pull-away.
 - Removed the dead "repeated RPM/speed" code (no behaviour change).
 - Checked Trip and Tools → Drives at 800x480: both fit.

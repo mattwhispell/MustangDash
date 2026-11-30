@@ -955,6 +955,10 @@ object ObdManager {
                 if (carGone) {
                     log("No live data for 8 s (ignition off?)")
                     _pollRate.value = 0.0
+                    // Don't leave the last RPM/speed on the gauges with the engine off; temps and fuel level stay.
+                    val gone = pids.filter { it.fast }.map { it.key }.toSet() +
+                        setOf(Derived.ECONOMY, Derived.FUEL_LPH, Derived.BOOST, Derived.AFR, Derived.GEAR)
+                    _values.update { it - gone }
                     if (!innovaLinkToCar(d, id, isDropped)) return true
                     _state.value = ConnState.Live(id, (state.value as? ConnState.Live)?.protocol ?: "Innova protocol")
                 }

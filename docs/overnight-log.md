@@ -58,3 +58,6 @@
   duration, distance, top speed, peak rpm, max coolant (DriveRecorder.trace: ≤400 points, per-bucket max so short
   pulls show). DriveRecorderTest.traceKeepsPeaksWhenDownsampling. Emulator 1024x600 + 800x480 with a CSV built from
   the 20:37 log (emulator only, deleted after). Green.
+- 00:09 Engine off (no live data 8 s): fast readings (rpm, speed, throttle, load, MAF...) and derived
+  economy/boost/AFR/gear are cleared so the gauges show "--" instead of the last values; temps/fuel stay. No !! on
+  value lookups anywhere. Green. Untested on the car.
