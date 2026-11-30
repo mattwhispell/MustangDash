@@ -69,6 +69,10 @@ object Motion {
     private const val MPH = 0.44704   // m/s
     /** No street car brakes or accelerates harder than this; anything above is a glitch. */
     private const val MAX_G = 1.3
+    /** Speed history used for the longitudinal-g fit, the minimum time it must span, and the gap that resets it. */
+    private const val FIT_MS = 2_000L
+    private const val MIN_SPAN_MS = 600L
+    private const val GAP_MS = 2_000L
 
     private val _state = MutableStateFlow(MotionState())
     val state: StateFlow<MotionState> = _state.asStateFlow()
@@ -132,15 +136,17 @@ object Motion {
         if (demo) return
         val v = kmh / 3.6
         // After a pause in the data (adapter list swap, tire read) start the fit over.
-        if (speeds.isNotEmpty() && (now - speeds.last().first > 1_500 || now < speeds.last().first)) speeds.clear()
+        if (speeds.isNotEmpty() && (now - speeds.last().first > GAP_MS || now < speeds.last().first)) speeds.clear()
         speeds.addLast(now to v)
-        while (now - speeds.first().first > 1_500) speeds.removeFirst()
-        // Speed is whole km/h and frames often arrive in bursts milliseconds apart, so only fit a line
-        // over enough time and points; a 1 km/h step between two close frames would read as dozens of g.
+        while (now - speeds.first().first > FIT_MS) speeds.removeFirst()
+        // Speed is whole km/h, and frames can arrive in bursts milliseconds apart, so only fit a line over
+        // enough time; a 1 km/h step between two close frames would read as dozens of g. On the car the
+        // HT500 sends speed once per list cycle (~0.4-0.8 s, the 2026-11-29 drives), so two points that
+        // far apart are enough.
         val span = now - speeds.first().first
-        if (speeds.size >= 4 && span >= 700) {
+        if (speeds.size >= 2 && span >= MIN_SPAN_MS) {
             val a = slope(speeds) / G
-            if (abs(a) <= MAX_G) obdLong = obdLong * 0.5 + a * 0.5
+            if (abs(a) <= MAX_G) obdLong = obdLong * 0.4 + a * 0.6
         } else if (speeds.size < 2) {
             obdLong = 0.0
         }
@@ -151,7 +157,7 @@ object Motion {
 
     /** Least-squares slope of (t, v) in m/s². */
     private fun slope(pts: Collection<Pair<Long, Double>>): Double {
-        if (pts.size < 3) return 0.0
+        if (pts.size < 2) return 0.0
         val t0 = pts.first().first
         val n = pts.size
         var sx = 0.0; var sy = 0.0; var sxx = 0.0; var sxy = 0.0
@@ -296,6 +302,13 @@ object Motion {
                 peakAccel = maxOf(s.peakAccel, long), peakBrake = maxOf(s.peakBrake, -long), peakLat = maxOf(s.peakLat, abs(lat)),
             )
         }
+    }
+
+    /** Forgets all speed history, run state, peaks and times (log replays and tests). */
+    fun reset() {
+        speeds.clear(); obdLong = 0.0; gpsLat = 0.0; gpsLatAt = 0L
+        lastV = 0.0; lastAt = 0L; stoppedAt = null; launchAt = null; brakeFrom60At = null
+        _state.value = MotionState()
     }
 
     fun resetPeaks() = _state.update { it.copy(peakAccel = 0.0, peakBrake = 0.0, peakLat = 0.0, timers = Timers(best0to60 = it.timers.best0to60)) }

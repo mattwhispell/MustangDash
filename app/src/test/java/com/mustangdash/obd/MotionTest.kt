@@ -43,3 +43,31 @@ class MotionTest {
         assertTrue(Motion.state.value.peakBrake < 1.3)
     }
 }
+
+/** Real OBD speeds (ms since start : km/h) from the car, 2026-11-29 20:54: crawl, 3 s data gap, full-throttle pull to 131. */
+class MotionRealDriveTest {
+    private val pull = ("678:5, 1533:5, 2296:4, 3058:3, 3823:3, 4585:3, 5347:3, 6134:5, 6966:8, 7733:8, 8490:7, 9258:7, " +
+        "10015:7, 10783:7, 11540:7, 12308:7, 13066:7, 13858:7, 14590:4, 17690:32, 18449:44, 19250:57, 20031:68, " +
+        "20810:76, 21578:83, 22335:91, 23174:99, 23890:106, 24724:114, 25477:121, 26250:127, 27055:131, 27872:129, " +
+        "28645:128, 29425:127, 30236:124, 31018:123, 31760:120, 32570:118, 36364:105, 37120:103, 37888:100, " +
+        "38666:98, 39433:96, 40188:94, 40950:93, 41729:91, 42515:90, 43255:89, 44054:87, 44844:86, 45624:84, " +
+        "46406:82, 47144:81, 47945:80, 48685:79, 49465:78")
+        .split(", ").map { it.split(":").let { (t, v) -> t.toLong() to v.toDouble() } }
+
+    @Test fun fullThrottlePullReadsRealisticG() {
+        Motion.reset()
+        val t0 = 9_000_000L
+        var maxAbs = 0.0
+        for ((t, kmh) in pull) {
+            Motion.onObdSpeed(kmh, t0 + t)
+            maxAbs = maxOf(maxAbs, kotlin.math.abs(Motion.state.value.longG))
+        }
+        val s = Motion.state.value
+        // 32→44→57→68 km/h in ~0.78 s steps ≈ 0.45 g; a V6 Mustang can't do much more.
+        assertTrue("peak accel ${s.peakAccel}", s.peakAccel in 0.35..0.6)
+        assertTrue("max |g| $maxAbs", maxAbs < 0.65)
+        assertTrue("peak brake ${s.peakBrake}", s.peakBrake in 0.05..0.3)
+        // Rolling start after a data gap: no 0-60 may be claimed.
+        assertTrue(s.timers.zeroTo60 == null)
+    }
+}
