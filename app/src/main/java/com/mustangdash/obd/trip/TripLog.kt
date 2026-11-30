@@ -141,6 +141,25 @@ class TripBook(
         const val NEW_DRIVE_GAP_MS = 10 * 60_000L
         const val FILL_JUMP_PCT = 15.0
         const val MAX_HISTORY = 20
+        /** 2013 Mustang V6 fuel tank: 16.0 US gal. */
+        const val TANK_L = 60.6
+
+        /**
+         * Distance left on [fuelPct] (PID 2F, % of the tank) at this car's own economy: the fill-up trip once it
+         * covers 40+ km, else the saved drives (60+ km together, current drive included), else null. Litres per km
+         * come from the fuel estimate, so a fill-up calibration also corrects the range.
+         */
+        fun rangeKm(fuelPct: Double?, fill: TripTotals, drive: TripTotals, history: List<TripTotals>, tankL: Double = TANK_L): Double? {
+            if (fuelPct == null || fuelPct !in 0.0..100.0) return null
+            val lPerKm = if (fill.distanceKm >= 40 && fill.fuelL > 1) fill.fuelL / fill.distanceKm else {
+                val all = history + drive
+                val km = all.sumOf { it.distanceKm }
+                val l = all.sumOf { it.fuelL }
+                if (km >= 60 && l > 1) l / km else return null
+            }
+            if (lPerKm !in 0.02..0.5) return null   // outside 2-50 L/100 km it's bad data
+            return fuelPct / 100 * tankL / lPerKm
+        }
 
         /**
          * New calibration from one tank: the factor that would have made the estimate match the pump, averaged

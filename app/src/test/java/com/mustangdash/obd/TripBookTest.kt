@@ -104,4 +104,17 @@ class TripBookTest {
         assertEquals((1.2 * 4 + 1.2) / 5, f, 1e-9)              // estimate already right with ×1.2: stays put
         assertEquals(5, n)
     }
+
+    @Test fun rangeFromFillUpOrRecentDrives() {
+        fun trip(km: Double, l: Double) = TripTotals(t0, t0, km, l, 1.0, 1.0)
+        // Fill-up trip of 200 km on 20 L (10 L/100 km), half a 60 L tank left: 300 km.
+        assertEquals(300.0, TripBook.rangeKm(50.0, trip(200.0, 20.0), TripTotals(), emptyList(), 60.0)!!, 0.01)
+        // Fill-up trip too short: the saved drives plus this one (80 km on 6.4 L = 8 L/100 km).
+        val hist = listOf(trip(30.0, 2.4), trip(40.0, 3.2))
+        assertEquals(375.0, TripBook.rangeKm(50.0, trip(10.0, 1.0), trip(10.0, 0.8), hist, 60.0)!!, 0.01)
+        // Not enough driving yet, no fuel level, or nonsense economy: no range.
+        assertNull(TripBook.rangeKm(50.0, trip(10.0, 1.0), trip(10.0, 1.0), emptyList()))
+        assertNull(TripBook.rangeKm(null, trip(200.0, 20.0), TripTotals(), emptyList()))
+        assertNull(TripBook.rangeKm(50.0, trip(200.0, 1.5), TripTotals(), emptyList()))
+    }
 }

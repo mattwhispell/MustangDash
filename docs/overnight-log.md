@@ -78,3 +78,4 @@
   5-60; (3) code health: split ObdManager's Innova stream loop into its own file (no behaviour change).
 - 00:46 Session 3 (pick-up 00:45) start. Lock taken.
 - 00:58 Code health: stream loop's scheduling rules (list choice, window length, hold, service-read timing) moved from ObdManager.innovaStreamLoop into obd/StreamPlan.kt as pure functions, same behaviour. StreamPlanTest (7 cases). Build + 61 tests green.
+- 01:05 Range (distance to empty) card on the Trip page: fuel level (PID 2F) × 16 gal tank ÷ the car's own economy (fill-up trip once 40+ km, else saved drives totalling 60+ km); uses the calibrated fuel estimate; bar turns red under 12%. TripBook.rangeKm + test. Emulator 1024x600 and 800x480 fit (demo: 339 mi). Green (62 tests). Untested on the car: the PCM's fuel % may not be linear near empty.

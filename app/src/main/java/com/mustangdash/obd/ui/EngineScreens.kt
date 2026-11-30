@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import java.util.Locale
 import java.util.Date
 import java.text.SimpleDateFormat
+import com.mustangdash.obd.trip.TripBook
 import com.mustangdash.obd.trip.TripLog
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
@@ -172,6 +173,13 @@ fun TripScreen() {
                 DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Instant") {
                     StatBlock("", inst?.let { "%.1f".format(it) } ?: "--", econ?.unit ?: "", Modifier.weight(1f).fillMaxWidth(), sample = "88.8")
                     LevelBar(frac(inst, econ?.min ?: 0.0, econ?.max ?: 50.0))
+                }
+                val fuelPct = values["fuellevel"]
+                val range = TripBook.rangeKm(fuelPct, fill, drive, history)
+                DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Range") {
+                    StatBlock("", range?.let { "%.0f".format(Units.dist(it, imperial)) } ?: "--", if (imperial) "mi" else "km",
+                        Modifier.weight(1f).fillMaxWidth(), sample = "888")
+                    LevelBar(frac(fuelPct, 0.0, 100.0), level = if ((fuelPct ?: 100.0) < 12) 2 else 0)
                 }
             }
             val cells = listOf(
