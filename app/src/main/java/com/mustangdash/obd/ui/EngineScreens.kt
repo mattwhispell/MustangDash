@@ -342,11 +342,12 @@ fun CodesScreen() {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = DashColors.PanelHi,
-            title = { Text("Clear trouble codes?") },
+            // Dialogs don't get the theme's lowered density on the head unit, so keep the text small and short.
+            title = { Text("Clear trouble codes?", fontSize = 18.sp) },
             text = {
-                Text("This turns off the check engine light and erases stored codes and freeze-frame data. " +
-                    "All emissions monitors reset to NOT READY until you drive (you'd fail an inspection until then). " +
-                    "Engine should be OFF with ignition ON.")
+                Text("Engine OFF, ignition ON. Turns off the check engine light and erases stored codes and freeze-frame " +
+                    "data. Emissions monitors reset to NOT READY until you drive (an inspection would fail until then).",
+                    fontSize = 13.sp, lineHeight = 17.sp)
             },
             confirmButton = {
                 TextButton(onClick = { confirmClear = false; ObdManager.clearCodes() }) { Text("Clear codes", color = DashColors.Bad) }

@@ -70,3 +70,4 @@
   (auto or manual) as lastTank; learn() = old × pumped/estimate, averaged over up to 5 tanks, only for tanks of 40+ km
   and 8+ L within ±40%. ObdManager multiplies the fuel rate by it. Saved in trips.txt ("cal", "lasttank").
   3 TripBookTest cases. Emulator: card, keypad, Save checked at 1024x600. Green.
+- 00:15 Clear-codes dialog was clipped at 1024x600 (dialogs use the system density, not the theme's): the "engine OFF, ignition ON" line was cut off. Smaller, shorter text, that line first. Emulator checked (opened and cancelled, demo mode).
