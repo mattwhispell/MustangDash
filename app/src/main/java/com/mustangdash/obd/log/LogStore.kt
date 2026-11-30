@@ -129,7 +129,12 @@ object LogStore {
     }
 
     private fun openSession() {
-        io.execute {
+        io.execute { lastOpenTry = System.currentTimeMillis(); openNow() }
+    }
+
+    /** On the log thread. Leaves [writer] null (lines wait in [early]) if storage isn't ready yet. */
+    private fun openNow() {
+        run {
             try { writer?.close() } catch (_: Throwable) {}
             writer = null
             try {
@@ -142,13 +147,36 @@ object LogStore {
                 writeNow("=== MustangDash session ${Date()} ===")
                 writeNow("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}/${Build.PRODUCT}), " +
                     "Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}, build ${Build.DISPLAY}")
+                if (early.isNotEmpty()) {
+                    writeNow("(${early.size} lines from before the log file could be opened follow, with their own times)")
+                    val w = writer
+                    while (early.isNotEmpty()) w?.write(early.removeFirst() + "\n")
+                    w?.flush()
+                }
             } catch (_: Throwable) {
                 sessionFile = null
             }
         }
     }
 
+    /**
+     * Lines written before a log file could be opened. At a cold boot the head unit's storage isn't ready for
+     * a few seconds (2026-11-29 22:00: the app's first ~6 s of log lines were lost), so they wait here and the
+     * file is retried, at most every 3 s.
+     */
+    private val early = ArrayDeque<String>()
+    private var lastOpenTry = 0L
+
     private fun writeNow(line: String) {
+        if (writer == null) {
+            val stamped = tsFormat.format(Date()) + "  " + line
+            if (early.size < 2_000) early.addLast(stamped)
+            val now = System.currentTimeMillis()
+            if (now - lastOpenTry < 3_000) return
+            lastOpenTry = now
+            openNow()
+            return
+        }
         val w = writer ?: return
         try {
             w.write(tsFormat.format(Date()))

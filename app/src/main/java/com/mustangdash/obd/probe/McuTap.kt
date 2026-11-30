@@ -71,13 +71,27 @@ object McuTap {
 
     private val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
-    /** Registers the listener (once). Silent no-op where there's no dynavinos service. */
-    fun start(ctx: Context) {
+    private var autoRecord = false
+
+    /**
+     * Registers the listener (once). Silent no-op where there's no android.dynavin framework. At a cold boot
+     * the dynavinos service can register after the app starts, so it's retried every 5 s for 2 minutes.
+     * [autoRecord] (debug builds) starts a recording as soon as the listener is up.
+     */
+    fun start(ctx: Context, autoRecord: Boolean = false, attempt: Int = 0) {
         if (listener != null) return
+        this.autoRecord = autoRecord
         try {
+            val infoCls = try { Class.forName("android.dynavin.McuOriginalInfo") } catch (_: ClassNotFoundException) { return }
             val svc = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
-                .invoke(null, SERVICE) as IBinder? ?: return
-            val infoCls = Class.forName("android.dynavin.McuOriginalInfo")
+                .invoke(null, SERVICE) as IBinder?
+            if (svc == null) {
+                if (attempt == 0) LogStore.write("MCU tap: '$SERVICE' isn't up yet; retrying every 5 s")
+                if (attempt < 24) android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed({ start(ctx, autoRecord, attempt + 1) }, 5_000)
+                else LogStore.write("MCU tap: '$SERVICE' never came up")
+                return
+            }
             @Suppress("UNCHECKED_CAST")
             val creator = infoCls.getField("CREATOR").get(null) as Parcelable.Creator<Any>
             getters = listOf("getCmdId", "getCmdType", "getDataLength", "getIsNeedAck", "getMcuData")
@@ -107,7 +121,8 @@ object McuTap {
             listener = l
             service = svc
             _listening.value = true
-            LogStore.write("MCU tap: listening to '$SERVICE'")
+            LogStore.write("MCU tap: listening to '$SERVICE'" + if (attempt > 0) " (after ${attempt * 5} s)" else "")
+            if (autoRecord && !_recording.value) toggleRecording()
         } catch (t: Throwable) {
             val why = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
             LogStore.write("MCU tap unavailable: $why")
@@ -147,25 +162,62 @@ object McuTap {
     fun toggleRecording() {
         if (_recording.value) {
             mark("recording stopped")
-            io.execute { out?.flush(); out?.close(); out = null }
+            io.execute {
+                if (out == null && pending.isNotEmpty()) openRecording()
+                if (out == null && pending.isNotEmpty()) LogStore.write("CAN box recording lost: storage never became writable (${pending.size} lines)")
+                out?.flush(); out?.close(); out = null; recName = null; pending.clear()
+            }
             _recording.value = false
             HeadUnitProbe.post("CAN box recording stopped: $total messages. ${countsText()}")
             return
         }
         if (!_listening.value) { HeadUnitProbe.post("CAN box listener isn't available on this device"); return }
-        val f = File(LogStore.root(), "mcu_${LogStore.stamp()}.txt")
+        val name = "mcu_${LogStore.stamp()}.txt"
         io.execute {
-            out = PrintWriter(f.bufferedWriter()).apply {
-                println("# dynavinos MCU messages. columns: time cmdId cmdType len needAck | data hex | ascii")
-                flush()
-            }
+            recName = name
             counts.clear(); total = 0
+            openRecording()
         }
         _recording.value = true
         _step.value = 0
-        _summary.value = "Recording… (${f.name})"
-        HeadUnitProbe.post("CAN box recording to ${f.absolutePath}")
+        _summary.value = "Recording… ($name)"
         mark("recording started")
+    }
+
+    private var recName: String? = null
+    private var lastOpenTry = 0L
+    private val pending = ArrayList<String>()
+
+    /**
+     * On [io]. Opens the recording file; if storage isn't ready (cold boot, 2026-11-29 22:00: a whole 9-minute
+     * recording was lost this way) lines wait in memory and it's retried every 3 s.
+     */
+    private fun openRecording() {
+        val name = recName ?: return
+        lastOpenTry = System.currentTimeMillis()
+        try {
+            val f = File(LogStore.root(), name)
+            out = PrintWriter(java.io.FileWriter(f, true).buffered()).apply {
+                if (f.length() == 0L) println("# dynavinos MCU messages. columns: time cmdId cmdType len needAck | data hex | ascii")
+                pending.forEach { println(it) }
+                flush()
+            }
+            pending.clear()
+            HeadUnitProbe.post("CAN box recording to ${f.absolutePath}")
+        } catch (t: Throwable) {
+            if (pending.isEmpty()) LogStore.write("CAN box recording: can't open $name yet ($t); keeping messages in memory")
+            _summary.value = "Recording… waiting for storage"
+        }
+    }
+
+    /** On [io]: writes a recording line, opening the file first if it isn't open yet. */
+    private fun record(line: String) {
+        if (out == null && recName != null) {
+            if (pending.size < 50_000) pending.add(line)
+            if (System.currentTimeMillis() - lastOpenTry > 3_000) openRecording()
+            return
+        }
+        out?.println(line)
     }
 
     /** Raw AIDL call with the code looked up from the device's own Stub class. */
@@ -202,7 +254,7 @@ object McuTap {
             bytes.map { val c = it.toInt() and 0xFF; if (c in 32..126) c.toChar() else '.' }.joinToString(""),
         )
         io.execute {
-            out?.println(line)
+            record(line)
             total++
             val key = "0x%04X".format(cmd)
             counts[key] = (counts[key] ?: 0) + 1
@@ -219,7 +271,7 @@ object McuTap {
     /** Writes a timestamped marker into the MCU file and the session log, to tie messages to actions. */
     fun mark(text: String) {
         val line = "${ts.format(Date())} ### MARK $text"
-        io.execute { out?.println(line); out?.flush() }
+        io.execute { record(line); out?.flush() }
         LogStore.write("MARK: $text")
     }
 

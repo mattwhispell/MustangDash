@@ -19,19 +19,18 @@ class DashApp : Application() {
             Thread.sleep(300)   // let the log thread flush
             previous?.uncaughtException(t, e)
         }
-        com.mustangdash.obd.trip.TripLog.init(this)
-        com.mustangdash.obd.trip.DriveRecorder.init(this)   // saved trips, before live data can arrive
+        com.mustangdash.obd.trip.TripLog.init(this)        // saved trips, before live data can arrive
+        com.mustangdash.obd.trip.DriveRecorder.init(this)  // per-drive CSVs
         ObdManager.init(this)
         CarPlay.init(this)
-        McuTap.start(this)      // passive CAN box listener (Dynavin only; no-op elsewhere)
+        val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        // Passive CAN box listener (Dynavin only; no-op elsewhere). Debug builds record the CAN box every session.
+        McuTap.start(this, autoRecord = debuggable)
         Motion.start(this)      // GPS / accelerometer for the Performance and Vehicle pages
         ClimateControl.init(this)
         com.mustangdash.obd.warn.Warnings.init(this)   // over-temp / voltage / tire / check-engine alerts
-        // Debug builds: record the CAN box every session and run the probe now and then; all of it is
+        // Debug builds: run the probe now and then; it is
         // mirrored to the USB stick by LogStore.
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            if (McuTap.listening.value && !McuTap.recording.value) McuTap.toggleRecording()
-            HeadUnitProbe.autoRun(this)
-        }
+        if (debuggable) HeadUnitProbe.autoRun(this)
     }
 }

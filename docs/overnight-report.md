@@ -41,9 +41,12 @@ This report is updated through the day (you asked for work to continue past 3:40
 
 ### Couldn't do
 - **Climate status decoding (backlog 1):** the CAN box recording from 22:00 (with your front-defrost, fan and
-  recirc presses) never reached the USB stick. Only the 21:00 recording is there, with no climate in it. Next time
-  you're in the car: Tools → CAN box, check that it says "Recording…", press a few climate buttons, then stop the
-  recording and wait a minute before pulling the stick.
+  recirc presses) was never written. **Cause found and fixed:** the app started at 22:00:07, at a cold boot, before
+  the head unit's storage was ready. The recording file and the session log both failed to open, silently (the log
+  lost its first 6 s, and the recording counted 1,171 messages but saved none). Now both keep lines in memory and
+  retry every 3 s, and the CAN box listener also retries if the `dynavinos` service isn't up yet. Next time you're
+  in the car, press a few climate buttons (debug builds record the CAN box automatically), and the recording will
+  be on the stick.
 
 ## Try in the car
 1. Drive page: the shift light lights at 5,200-6,000 rpm (or set a lower shift point in Setup to see it safely).
