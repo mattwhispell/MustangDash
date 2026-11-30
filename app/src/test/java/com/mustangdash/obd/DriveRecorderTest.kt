@@ -20,4 +20,28 @@ class DriveRecorderTest {
         assertEquals(90.0, d.maxKmh, 0.001)
         assertEquals(1, f.delete().compareTo(false))
     }
+
+    @Test fun traceKeepsPeaksWhenDownsampling() {
+        val f = File(System.getProperty("java.io.tmpdir"), "drive_20261130_081500.csv")
+        f.writeText(buildString {
+            appendLine(DriveRecorder.HEADER)
+            // 1000 rows at 4/s: 50 km/h and 1800 rpm, with one row at 6200 rpm / 98 km/h; coolant missing early on.
+            for (i in 0 until 1000) {
+                val spike = i == 517
+                val cool = if (i < 100) "" else "%d".format(80 + i / 100)
+                appendLine("08:15:00.000,%.2f,%d,%d,20,30,15,%s,80,14.1,4,0,0,4".format(java.util.Locale.US, i * 0.25,
+                    if (spike) 98 else 50, if (spike) 6200 else 1800, cool))
+            }
+        })
+        val t = DriveRecorder.trace(f, maxPoints = 100)!!
+        assertEquals(100, t.size)
+        assertEquals(6200.0, t.rpm.max().toDouble(), 0.1)   // the one-row peak survives
+        assertEquals(98.0, t.kmh.max().toDouble(), 0.1)
+        assertEquals(98.0, t.maxKmh, 0.1)
+        assertEquals(89.0, t.maxCoolantC!!, 0.1)
+        assertEquals(249.75, t.durationS, 0.01)
+        assertEquals(0f, t.t[0])
+        assertEquals(true, t.coolantC[0].isNaN())
+        f.delete()
+    }
 }

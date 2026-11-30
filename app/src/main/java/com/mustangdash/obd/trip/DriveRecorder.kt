@@ -16,6 +16,15 @@ import java.util.concurrent.Executors
 data class DriveFile(val file: File, val startedAt: Long, val rows: Int, val sizeKb: Long, val maxKmh: Double, val distanceKm: Double)
 
 /**
+ * A recorded drive cut down to at most a few hundred points for a chart: per bucket, the highest speed and rpm
+ * (so a short pull still shows) and the last coolant. Times in seconds from the start of the file.
+ */
+class DriveTrace(val t: FloatArray, val kmh: FloatArray, val rpm: FloatArray, val coolantC: FloatArray,
+                 val durationS: Double, val maxKmh: Double, val maxRpm: Double, val maxCoolantC: Double?, val distanceKm: Double) {
+    val size get() = t.size
+}
+
+/**
  * Optional drive recorder: one CSV per drive in the logs folder (`drives/drive_<time>.csv`, mirrored to the USB
  * stick with the rest of the logs). Four rows a second with what the dash shows; no GPS position (privacy).
  * A new file starts after [NEW_FILE_GAP_MS] without samples, like a new drive in [TripLog].
@@ -106,6 +115,38 @@ object DriveRecorder {
         io.submit { try { out?.flush() } catch (_: Throwable) {} }.get()
         return dir().listFiles { f -> f.name.startsWith("drive_") && f.name.endsWith(".csv") }.orEmpty()
             .sortedByDescending { it.name }.take(limit).map { summarize(it) }
+    }
+
+    /** Reads a drive CSV into a [DriveTrace] of at most [maxPoints] points (null if it has no rows). */
+    fun trace(f: File, maxPoints: Int = 400): DriveTrace? {
+        val rows = ArrayList<DoubleArray>()   // t, kmh, rpm, coolant (NaN if missing)
+        f.useLines { lines ->
+            lines.drop(1).forEach { line ->
+                val p = line.split(",")
+                val t = p.getOrNull(1)?.toDoubleOrNull() ?: return@forEach
+                fun col(i: Int) = p.getOrNull(i)?.toDoubleOrNull() ?: Double.NaN
+                rows += doubleArrayOf(t, col(2), col(3), col(7))
+            }
+        }
+        if (rows.isEmpty()) return null
+        val per = (rows.size + maxPoints - 1) / maxPoints
+        val n = (rows.size + per - 1) / per
+        val t = FloatArray(n); val kmh = FloatArray(n); val rpm = FloatArray(n); val cool = FloatArray(n)
+        var maxKmh = 0.0; var maxRpm = 0.0; var maxCool: Double? = null; var dist = 0.0
+        for (b in 0 until n) {
+            val chunk = rows.subList(b * per, minOf(rows.size, (b + 1) * per))
+            t[b] = chunk.first()[0].toFloat()
+            kmh[b] = chunk.maxOf { if (it[1].isNaN()) 0.0 else it[1] }.toFloat()
+            rpm[b] = chunk.maxOf { if (it[2].isNaN()) 0.0 else it[2] }.toFloat()
+            cool[b] = (chunk.lastOrNull { !it[3].isNaN() }?.get(3) ?: Double.NaN).toFloat()
+        }
+        for ((i, r) in rows.withIndex()) {
+            if (!r[1].isNaN()) maxKmh = maxOf(maxKmh, r[1])
+            if (!r[2].isNaN()) maxRpm = maxOf(maxRpm, r[2])
+            if (!r[3].isNaN()) maxCool = maxOf(maxCool ?: r[3], r[3])
+            if (i > 0) { val dt = r[0] - rows[i - 1][0]; if (dt in 0.0..5.0 && !r[1].isNaN()) dist += r[1] * dt / 3600 }
+        }
+        return DriveTrace(t, kmh, rpm, cool, rows.last()[0] - rows.first()[0], maxKmh, maxRpm, maxCool, dist)
     }
 
     fun summarize(f: File): DriveFile {

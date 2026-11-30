@@ -53,3 +53,8 @@
   last RPM kept "running" true and a resting ~12.2 V battery would raise a critical "Not charging" + chime.
   ObdManager.valueAgeMs (per-key arrival time); WarningRules ignores RPM older than 10 s and other values older than
   6 min. WarningsTest.staleRpmIsNotRunning. Green.
+- 00:05 Fill-up detector vs real fuel level (PID 2F): biggest jump between readings 1.6%, so the 15% threshold is safe.
+- 00:08 Drive chart: tap a drive in Tools → Drives to see speed (red) and rpm over the whole drive, with
+  duration, distance, top speed, peak rpm, max coolant (DriveRecorder.trace: ≤400 points, per-bucket max so short
+  pulls show). DriveRecorderTest.traceKeepsPeaksWhenDownsampling. Emulator 1024x600 + 800x480 with a CSV built from
+  the 20:37 log (emulator only, deleted after). Green.

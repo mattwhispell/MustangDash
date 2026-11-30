@@ -267,11 +267,21 @@ private fun DrivesPane() {
     val status by DriveRecorder.status.collectAsState()
     val imperial by ObdManager.imperial.collectAsState()
     var drives by remember { mutableStateOf<List<DriveFile>?>(null) }
+    var picked by remember { mutableStateOf<DriveFile?>(null) }
+    var trace by remember { mutableStateOf<com.mustangdash.obd.trip.DriveTrace?>(null) }
+    LaunchedEffect(picked) {
+        trace = null
+        val f = picked?.file ?: return@LaunchedEffect
+        trace = withContext(Dispatchers.IO) { try { DriveRecorder.trace(f) } catch (_: Throwable) { null } }
+    }
     LaunchedEffect(status.substringBefore(" (")) {
         drives = withContext(Dispatchers.IO) { try { DriveRecorder.recent() } catch (_: Throwable) { emptyList() } }
     }
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Drive recorder") {
+        val sel = picked
+        if (sel != null) DashCard(Modifier.weight(1.4f).fillMaxHeight(), title = "Drive chart") {
+            DriveChartPane(sel, trace, imperial) { picked = null }
+        } else DashCard(Modifier.weight(1f).fillMaxHeight(), title = "Drive recorder") {
             SwitchRow("Record every drive", on) { DriveRecorder.setEnabled(it) }
             Text(status, fontSize = 13.sp, color = if (status.startsWith("Recording")) DashColors.AccentGlow else DashColors.Dim)
             Text("One CSV per drive (4 rows a second: speed, rpm, throttle, load, airflow, coolant, trans, volts, gear, " +
@@ -279,7 +289,7 @@ private fun DrivesPane() {
                 "stick with the logs. About 1 MB per hour of driving; the newest 60 drives are kept.",
                 fontSize = 12.sp, color = DashColors.Dim)
         }
-        DashCard(Modifier.weight(1.4f).fillMaxHeight(), title = "Recent drives") {
+        DashCard(Modifier.weight(if (sel != null) 1f else 1.4f).fillMaxHeight(), title = "Recent drives") {
             val list = drives
             when {
                 list == null -> Text("Loading…", color = DashColors.Dim)
@@ -288,9 +298,14 @@ private fun DrivesPane() {
                     val f = remember { SimpleDateFormat("EEE MMM d, h:mm a", Locale.US) }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(list, key = { it.file.name }) { d ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val on = picked?.file == d.file
+                            Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                .background(if (on) DashColors.PanelHi else Color.Transparent)
+                                .clickable { picked = if (on) null else d }.padding(vertical = 2.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(f.format(Date(d.startedAt)), fontSize = 14.sp, maxLines = 1)
+                                    Text(f.format(Date(d.startedAt)), fontSize = 14.sp, maxLines = 1,
+                                        color = if (on) DashColors.AccentGlow else DashColors.Text)
                                     Text("${d.file.name} · ${d.sizeKb} KB · %,d rows".format(d.rows), fontSize = 11.sp, color = DashColors.Dim, maxLines = 1)
                                 }
                                 Text("%.1f %s".format(Units.dist(d.distanceKm, imperial), if (imperial) "mi" else "km"),
@@ -303,6 +318,57 @@ private fun DrivesPane() {
                 }
             }
         }
+    }
+}
+
+/** Speed (red) and rpm (light) over one recorded drive, with its numbers. Tap Close or the drive again to go back. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.DriveChartPane(
+    d: DriveFile, tr: com.mustangdash.obd.trip.DriveTrace?, imperial: Boolean, onClose: () -> Unit,
+) {
+    val f = remember { SimpleDateFormat("EEE MMM d, h:mm a", Locale.US) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(f.format(Date(d.startedAt)), fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
+        TextButton(onClick = onClose, contentPadding = ButtonDefaults.TextButtonContentPadding) { Text("Close", color = DashColors.AccentGlow) }
+    }
+    if (tr == null || tr.size < 2) { Text(if (tr == null) "Loading…" else "Too short to chart.", color = DashColors.Dim); return }
+    val spdUnit = if (imperial) "mph" else "km/h"
+    val topSpeed = Units.speed(tr.maxKmh, imperial)
+    // Round the speed scale up to the next 20 so the line doesn't touch the top.
+    val vMax = (((topSpeed / 20).toInt() + 1) * 20).toFloat()
+    val rMax = maxOf(3000f, ((tr.maxRpm / 1000).toInt() + 1) * 1000f)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("%d:%02d".format((tr.durationS / 60).toInt(), (tr.durationS % 60).toInt()), fontSize = 13.sp, color = DashColors.Dim)
+        Text("%.1f %s".format(Units.dist(tr.distanceKm, imperial), if (imperial) "mi" else "km"), fontSize = 13.sp, color = DashColors.Dim)
+        Text("top %.0f %s".format(topSpeed, spdUnit), fontSize = 13.sp, color = DashColors.AccentGlow)
+        Text("peak %,.0f rpm".format(tr.maxRpm), fontSize = 13.sp, color = DashColors.Info)
+    }
+    val tEnd = tr.t.last().coerceAtLeast(1f)
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().weight(1f)) {
+        val w = size.width
+        val h = size.height
+        for (i in 0..4) {
+            val y = h - h * i / 4f
+            drawLine(DashColors.Border, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(w, y), 1f)
+        }
+        fun path(vals: FloatArray, max: Float, conv: (Float) -> Float) = androidx.compose.ui.graphics.Path().apply {
+            for (i in 0 until tr.size) {
+                val x = tr.t[i] / tEnd * w
+                val y = h - (conv(vals[i]) / max).coerceIn(0f, 1f) * h
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+        }
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+        drawPath(path(tr.rpm, rMax) { it }, DashColors.Info.copy(alpha = 0.55f), style = stroke)
+        drawPath(path(tr.kmh, vMax) { Units.speed(it.toDouble(), imperial).toFloat() }, DashColors.Accent, style = stroke)
+    }
+    Row(Modifier.fillMaxWidth()) {
+        Text("Speed (red) 0-%.0f %s".format(vMax, spdUnit), fontSize = 11.sp, color = DashColors.Faint, modifier = Modifier.weight(1f))
+        tr.maxCoolantC?.let { c ->
+            Text(if (imperial) "Coolant max %.0f°F".format(c * 9 / 5 + 32) else "Coolant max %.0f°C".format(c),
+                fontSize = 11.sp, color = DashColors.Faint, maxLines = 1, modifier = Modifier.weight(1f))
+        }
+        Text("rpm (light) 0-%,.0f".format(rMax), fontSize = 11.sp, color = DashColors.Faint)
     }
 }
 
