@@ -82,8 +82,8 @@ This report is updated through the day (you asked for work to continue past 3:40
 5. Turn the headlights on: the dash should dim.
 6. Performance page, creep under 5 mph (it should say "Armed: rolling 5-60"), then accelerate to 60 where it's
    safe and legal: a 5-60 time should appear.
-8. After a drive: Tools → Drives → tap the drive. Does the chart look like the drive you just did?
-7. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
+7. After a drive: Tools → Drives → tap the drive. Does the chart look like the drive you just did?
+8. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
 
 ## Needs your decision
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change
