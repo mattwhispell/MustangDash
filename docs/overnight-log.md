@@ -34,3 +34,7 @@
   4. Performance: a 5-60 mph rolling-start timer (most launches in the logs are rolling).
   5. Code health: split ObdManager's Innova stream loop into its own file (no behaviour change), more tests.
   6. Keep docs/overnight-report.md current (newest on top) at each wrap-up.
+- 23:46 Session 2 (pick-up 23:45) start. Lock taken.
+- 23:56 Removed dead repeat-PID code (StreamMode.repeatFast, InnovaProtocol.interleaveFast; its test now just checks pidList encoding). No behaviour change.
+- 23:58 Rolling 5-60 mph timer (Motion.rolling: armed under 5 mph, timed from the 5 mph crossing to 60, cancelled by a 5 mph lift, a >2 s data gap or >30 s). Performance → Runs shows 0-30 | 5-60 roll and Best 0-60 | Best 5-60. Tests: synthetic 5.5 s run, lift cancels, the real 20:54 pull (3 s gap) gives none. Emulator 1024x600 and 800x480 fit.
+- 23:59 800x480/160 checked: Performance, Trip, Tools → Drives all fit (session 1's idea 1 done).

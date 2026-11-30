@@ -153,9 +153,15 @@ fun PerformanceScreen() {
             // Timers
             DashCard(Modifier.width(timersW).fillMaxHeight(), title = "Runs") {
                 val t = m.timers
-                StatBlock("0-30 mph", t.zeroTo30?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxWidth())
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatBlock("0-30", t.zeroTo30?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxHeight(), sample = "8.88")
+                    StatBlock("5-60 roll", t.fiveTo60?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxHeight(), sample = "8.88")
+                }
                 StatBlock("0-60 mph", t.zeroTo60?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxWidth(), highlight = true)
-                StatBlock("Best 0-60", t.best0to60?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxWidth())
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatBlock("Best 0-60", t.best0to60?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxHeight(), sample = "8.88")
+                    StatBlock("Best 5-60", t.best5to60?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxHeight(), sample = "8.88")
+                }
                 StatBlock("60-0 mph", t.sixtyTo0?.let { "%.2f".format(it) } ?: "--", "s", Modifier.weight(1f).fillMaxWidth())
                 StatBlock("¼ mile", t.quarterEt?.let { "%.2f".format(it) } ?: "--",
                     t.quarterTrapMph?.let { "@%.0f".format(it) } ?: "s", Modifier.weight(1f).fillMaxWidth())

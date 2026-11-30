@@ -28,6 +28,9 @@ data class Timers(
     val zeroTo30: Double? = null,
     val zeroTo60: Double? = null,
     val best0to60: Double? = null,
+    /** Rolling start: timed from the moment speed rises through 5 mph to 60 (no full stop needed). */
+    val fiveTo60: Double? = null,
+    val best5to60: Double? = null,
     val sixtyTo0: Double? = null,
     val quarterEt: Double? = null,
     val quarterTrapMph: Double? = null,
@@ -310,10 +313,11 @@ object Motion {
     fun reset() {
         speeds.clear(); obdLong = 0.0; gpsLat = 0.0; gpsLatAt = 0L
         lastV = 0.0; lastAt = 0L; stoppedAt = null; launchAt = null; brakeFrom60At = null
+        rollArmed = false; rollAt = null; rollPeak = 0.0
         _state.value = MotionState()
     }
 
-    fun resetPeaks() = _state.update { it.copy(peakAccel = 0.0, peakBrake = 0.0, peakLat = 0.0, timers = Timers(best0to60 = it.timers.best0to60)) }
+    fun resetPeaks() = _state.update { it.copy(peakAccel = 0.0, peakBrake = 0.0, peakLat = 0.0, timers = Timers(best0to60 = it.timers.best0to60, best5to60 = it.timers.best5to60)) }
 
     // ---------------------------------------------------------------- timers
 
@@ -326,6 +330,10 @@ object Motion {
     private var got30 = false
     private var got60 = false
     private var brakeFrom60At: Long? = null
+    /** Rolling 5-60: armed below 5 mph, running from the 5 mph crossing until 60 or a lift. */
+    private var rollArmed = false
+    private var rollAt: Long? = null
+    private var rollPeak = 0.0
 
     /** True during a 0-60 / quarter-mile run or a stop from 60, so the app can avoid pausing the data. */
     val runActive: Boolean get() = launchAt != null || brakeFrom60At != null
@@ -347,6 +355,8 @@ object Motion {
         if ((dtMs > 2_000 || dtMs < 0) && (launchAt != null || brakeFrom60At != null)) {
             launchAt = null; brakeFrom60At = null; t = t.copy(running = null)
         }
+        if (dtMs > 2_000 || dtMs < 0) { rollAt = null; rollArmed = false }
+        t = rolling(t, mph, mphPrev, now, ::crossed)
 
         if (mph < 0.5) {
             stoppedAt = now
@@ -397,6 +407,24 @@ object Motion {
         _state.update { it.copy(timers = t) }
     }
 
+    private fun rolling(t0: Timers, mph: Double, mphPrev: Double, now: Long, crossed: (Double) -> Long?): Timers {
+        var t = t0
+        if (mph < 5) { rollArmed = true; rollAt = null; return t }
+        if (rollArmed && rollAt == null) crossed(5.0)?.let { rollAt = it; rollPeak = mph }
+        rollArmed = false
+        val start = rollAt ?: return t
+        rollPeak = maxOf(rollPeak, mph)
+        crossed(60.0)?.let { c ->
+            val r = (c - start) / 1000.0
+            if (r in 1.5..30.0) t = t.copy(fiveTo60 = r, best5to60 = minOf(t.best5to60 ?: r, r))
+            rollAt = null
+            return t
+        }
+        // Lifted (5 mph below the best so far) or took too long: not a run.
+        if (mph < rollPeak - 5 || now - start > 30_000) rollAt = null
+        return t
+    }
+
     // ---------------------------------------------------------------- demo
 
     /** Debug demo: a smooth figure-eight on the G-meter and some sample times. */
@@ -410,7 +438,7 @@ object Motion {
                 trail = (s.trail + (lat.toFloat() to long.toFloat())).takeLast(30),
                 peakAccel = maxOf(s.peakAccel, long), peakBrake = maxOf(s.peakBrake, -long), peakLat = maxOf(s.peakLat, abs(lat)),
                 gpsFix = true, gpsSpeedKmh = 72.0, headingDeg = ((t * 8) % 360).toFloat(), altitudeM = 142.0, satellites = 9,
-                timers = Timers(zeroTo30 = 2.71, zeroTo60 = 6.84, best0to60 = 6.52, sixtyTo0 = 3.10, quarterEt = 15.21,
+                timers = Timers(zeroTo30 = 2.71, zeroTo60 = 6.84, best0to60 = 6.52, fiveTo60 = 6.41, best5to60 = 6.18, sixtyTo0 = 3.10, quarterEt = 15.21,
                     quarterTrapMph = 92.4, running = null),
             )
         }

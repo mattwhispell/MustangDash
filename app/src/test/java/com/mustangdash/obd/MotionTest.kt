@@ -30,6 +30,28 @@ class MotionTest {
         assertEquals(0.91, b.peakBrake, 0.1)
     }
 
+    /** Rolling start: crawl at 3 mph, then a steady 3-63 mph in 6 s (10 mph/s) at the car's ~0.76 s speed rate. */
+    @Test fun rollingFiveToSixty() {
+        Motion.reset()
+        var t = 2_000_000L
+        repeat(5) { Motion.onObdSpeed(3 * mph, t); t += 760 }
+        val go = t - 760
+        var v = 3.0
+        while (v < 63) { t += 760; v = 3 + (t - go) / 100.0; Motion.onObdSpeed(minOf(v, 63.0) * mph, t) }
+        val s = Motion.state.value.timers
+        assertEquals(5.5, s.fiveTo60!!, 0.1)
+        assertEquals(s.fiveTo60, s.best5to60)
+        assertTrue("no standing start", s.zeroTo60 == null)
+    }
+
+    /** Lifting part way (speed falls 5+ mph below its peak) cancels the rolling run. */
+    @Test fun rollingRunCancelledByLift() {
+        Motion.reset()
+        var t = 3_000_000L
+        for (v in listOf(2.0, 2.0, 8.0, 20.0, 30.0, 24.0, 30.0, 45.0, 61.0)) { Motion.onObdSpeed(v * mph, t); t += 760 }
+        assertTrue(Motion.state.value.timers.fiveTo60 == null)
+    }
+
     /** Frames often arrive in bursts a few ms apart; a 1 km/h step inside a burst must not read as huge g. */
     @Test fun burstySpeedFramesStaySane() {
         var t = 5_000_000L
@@ -69,5 +91,6 @@ class MotionRealDriveTest {
         assertTrue("peak brake ${s.peakBrake}", s.peakBrake in 0.05..0.3)
         // Rolling start after a data gap: no 0-60 may be claimed.
         assertTrue(s.timers.zeroTo60 == null)
+        assertTrue("5-60 across the gap", s.timers.fiveTo60 == null)
     }
 }
