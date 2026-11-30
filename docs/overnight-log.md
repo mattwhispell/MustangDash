@@ -85,3 +85,5 @@
   climate presses exists (still blocked; then make winter mode skip front defrost when it's already on);
   (2) Drive page: optionally show range under the fuel tile; (3) a unit test that replays a real drive through
   Motion with saved bests (prefs mock) to guard noteRuns; (4) keep the report current.
+- 01:49 Session 4 (pick-up 01:45) start. Lock taken. No new car logs on E: (newest 22:13).
+- 01:50 Drive page: the fuel tile's label shows range to empty ("FUEL · 339 MI", same TripBook.rangeKm as the Trip card; plain "Fuel level" until there's enough driving). Emulator 1024x600 + 800x480 fit. Green.

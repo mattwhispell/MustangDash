@@ -323,7 +323,7 @@ object Motion {
         _state.value = MotionState()
     }
 
-    private fun loadBests(p: android.content.SharedPreferences) {
+    internal fun loadBests(p: android.content.SharedPreferences) {
         prefs = p
         fun best(k: String) = p.getFloat(k, -1f).takeIf { it > 0 }?.toDouble()
         _state.update { it.copy(timers = it.timers.copy(best0to60 = best(BEST_0_60), best5to60 = best(BEST_5_60))) }
