@@ -35,9 +35,16 @@ class MotionTest {
         Motion.reset()
         var t = 2_000_000L
         repeat(5) { Motion.onObdSpeed(3 * mph, t); t += 760 }
+        assertTrue(Motion.state.value.timers.rollArmed && !Motion.state.value.timers.armed)
         val go = t - 760
         var v = 3.0
-        while (v < 63) { t += 760; v = 3 + (t - go) / 100.0; Motion.onObdSpeed(minOf(v, 63.0) * mph, t) }
+        var sawRunning = false
+        while (v < 63) {
+            t += 760; v = 3 + (t - go) / 100.0; Motion.onObdSpeed(minOf(v, 63.0) * mph, t)
+            if (v in 10.0..55.0) { assertTrue(Motion.runActive); sawRunning = sawRunning || Motion.state.value.timers.running?.startsWith("5-60") == true }
+        }
+        assertTrue(sawRunning)
+        assertTrue("run over", !Motion.runActive && Motion.state.value.timers.running == null)
         val s = Motion.state.value.timers
         assertEquals(5.5, s.fiveTo60!!, 0.1)
         assertEquals(s.fiveTo60, s.best5to60)

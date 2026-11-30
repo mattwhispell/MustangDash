@@ -38,6 +38,8 @@ data class Timers(
     val running: String? = null,
     /** True while standing still: the next pull-away is timed. */
     val armed: Boolean = false,
+    /** True while rolling under 5 mph: the next pull through 5 mph is timed as a 5-60. */
+    val rollArmed: Boolean = false,
 )
 
 data class MotionState(
@@ -335,8 +337,8 @@ object Motion {
     private var rollAt: Long? = null
     private var rollPeak = 0.0
 
-    /** True during a 0-60 / quarter-mile run or a stop from 60, so the app can avoid pausing the data. */
-    val runActive: Boolean get() = launchAt != null || brakeFrom60At != null
+    /** True during a 0-60 / quarter-mile / rolling 5-60 run or a stop from 60, so the app can avoid pausing the data. */
+    val runActive: Boolean get() = launchAt != null || brakeFrom60At != null || rollAt != null
 
     private fun runTimers(v: Double, now: Long) {
         val dtMs = if (lastAt == 0L) 0L else now - lastAt
@@ -403,7 +405,10 @@ object Motion {
             }
             if (brakeFrom60At != null && (mph > 62 || now - brakeFrom60At!! > 15_000)) brakeFrom60At = null
         }
-        t = t.copy(armed = stoppedAt != null && launchAt == null)
+        val roll = rollAt
+        if (launchAt == null && roll != null) t = t.copy(running = "5-60 · %.1f s".format((now - roll) / 1000.0))
+        else if (launchAt == null && t.running?.startsWith("5-60") == true) t = t.copy(running = null)
+        t = t.copy(armed = stoppedAt != null && launchAt == null, rollArmed = rollArmed && stoppedAt == null)
         _state.update { it.copy(timers = t) }
     }
 

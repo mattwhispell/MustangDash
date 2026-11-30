@@ -168,11 +168,12 @@ fun PerformanceScreen() {
                 val hint = when {
                     t.running != null -> t.running
                     t.armed -> "Armed: timing the next launch"
+                    t.rollArmed -> "Armed: rolling 5-60"
                     values["speed"] == null -> "Waiting for speed"
                     else -> "Stop fully to arm"
                 }
                 Text(hint, fontSize = 12.sp, maxLines = 1,
-                    color = if (t.armed || t.running != null) DashColors.Accent else DashColors.Faint,
+                    color = if (t.armed || t.rollArmed || t.running != null) DashColors.Accent else DashColors.Faint,
                     modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { Motion.resetPeaks() }, Modifier.fillMaxWidth().height(36.dp)) { Text("Reset", fontSize = 13.sp) }
             }
