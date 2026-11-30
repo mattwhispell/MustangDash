@@ -329,6 +329,7 @@ object Motion {
     private var stoppedAt: Long? = null
     private var launchAt: Long? = null
     private var launchDist = 0.0
+    private var launchPeak = 0.0
     private var got30 = false
     private var got60 = false
     private var brakeFrom60At: Long? = null
@@ -377,11 +378,12 @@ object Motion {
             if (launchAt == null && stop != null && mphPrev < 0.5 && dtMs in 1..2_000) {
                 launchAt = (stop + now) / 2   // pulled away somewhere between the two samples
                 launchDist = (v / 2) * (now - launchAt!!) / 1000.0
-                got30 = false; got60 = false
+                got30 = false; got60 = false; launchPeak = 0.0
             }
             stoppedAt = null
             launchAt?.let { start ->
                 launchDist += (v + vPrev) / 2 * dtMs / 1000.0
+                launchPeak = maxOf(launchPeak, mph)
                 val run = (now - start) / 1000.0
                 crossed(30.0)?.let { c -> if (!got30) { got30 = true; ((c - start) / 1000.0).takeIf { it in 1.0..20.0 }?.let { t = t.copy(zeroTo30 = it) } } }
                 crossed(60.0)?.let { c ->
@@ -398,7 +400,8 @@ object Motion {
                         if (et in 5.0..40.0) t = t.copy(quarterEt = et, quarterTrapMph = mph)
                         launchAt = null; t = t.copy(running = null)
                     }
-                    run > 40 || mph < mphPrev - 10 -> { launchAt = null; t = t.copy(running = null) }   // gave up / braked
+                    // Gave up, or lifted/braked (5 mph below the best so far): an ordinary pull-away, not a run.
+                    run > 40 || mph < launchPeak - 5 -> { launchAt = null; t = t.copy(running = null) }
                     else -> t = t.copy(running = if (!got60) "0-60 · %.1f s".format(run) else "¼ mile · %.1f s".format(run))
                 }
             }

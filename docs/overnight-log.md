@@ -47,3 +47,5 @@
   reads never ran while the page was open. ObdManager: focus alternates 60 s short list / 15 s normal window; holds
   during runs and while armed (≤3 min extra, Motion.launchArmed); no stop-time tire reads while focused unless 10 min
   overdue. Build + tests green. Untested on the car (needs the adapter).
+- 00:03 0-60/¼-mile run now ends on a lift (5 mph below its peak) like the rolling run; it used to stay
+  "running" (holding the stream list, skipping tire reads) up to 40 s after every ordinary pull-away. Test added. Green.

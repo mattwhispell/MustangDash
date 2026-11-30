@@ -51,6 +51,18 @@ class MotionTest {
         assertTrue("no standing start", s.zeroTo60 == null)
     }
 
+    /** An ordinary pull-away (to 25 mph, then easing to 15) ends the 0-60 run instead of holding it for 40 s. */
+    @Test fun gentlePullAwayEndsRun() {
+        Motion.reset()
+        var t = 4_000_000L
+        for (v in listOf(0.0, 0.0, 4.0, 10.0, 16.0, 22.0, 25.0, 25.0)) { Motion.onObdSpeed(v * mph, t); t += 760 }
+        assertTrue(Motion.runActive)
+        for (v in listOf(22.0, 19.0)) { Motion.onObdSpeed(v * mph, t); t += 760 }
+        assertTrue("run should end", !Motion.runActive)
+        assertTrue(Motion.state.value.timers.running == null)
+        assertTrue(Motion.state.value.timers.zeroTo30 == null)
+    }
+
     /** Lifting part way (speed falls 5+ mph below its peak) cancels the rolling run. */
     @Test fun rollingRunCancelledByLift() {
         Motion.reset()
