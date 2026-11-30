@@ -66,14 +66,13 @@ class MotionBestsTest {
 
         // A slower run (60 mph in 7.5 s) is logged but doesn't replace the saved best.
         var t = launch(5_000_000L, 8.0)
-        // (The timer starts halfway between the last stopped sample and the first moving one, so ~0.38 s early here.)
-        assertEquals(7.5 - 0.38, Motion.state.value.timers.zeroTo60!!, 0.1)
+        assertEquals(7.5, Motion.state.value.timers.zeroTo60!!, 0.05)
         assertEquals(6.0, Motion.state.value.timers.best0to60!!, 1e-6)
         assertEquals(6.0f, prefs.map["best_0_60"])
 
         // A faster one (5.0 s) becomes the best and is saved.
         t = launch(t, 12.0)
-        assertEquals(5.0 - 0.38, Motion.state.value.timers.zeroTo60!!, 0.1)
+        assertEquals(5.0, Motion.state.value.timers.zeroTo60!!, 0.05)
         val best = Motion.state.value.timers.best0to60!!
         assertEquals(Motion.state.value.timers.zeroTo60!!, best, 1e-9)
         assertEquals(best.toFloat(), prefs.map["best_0_60"] as Float, 1e-4f)

@@ -318,7 +318,7 @@ object Motion {
     /** Forgets all speed history, run state, peaks and times (log replays and tests). */
     fun reset() {
         speeds.clear(); obdLong = 0.0; gpsLat = 0.0; gpsLatAt = 0L
-        lastV = 0.0; lastAt = 0L; stoppedAt = null; launchAt = null; brakeFrom60At = null
+        lastV = 0.0; lastAt = 0L; stoppedAt = null; launchAt = null; brakeFrom60At = null; launchFirstAt = 0L
         rollArmed = false; rollAt = null; rollPeak = 0.0
         _state.value = MotionState()
     }
@@ -362,6 +362,10 @@ object Motion {
     private var stoppedAt: Long? = null
     private var launchAt: Long? = null
     private var launchDist = 0.0
+    /** The launch's last stopped sample and first moving one (time, m/s); [launchFirstAt] is 0 once refined. */
+    private var launchStop = 0L
+    private var launchFirstAt = 0L
+    private var launchFirstV = 0.0
     private var launchPeak = 0.0
     private var got30 = false
     private var got60 = false
@@ -408,14 +412,24 @@ object Motion {
             t = t.copy(running = null)
         } else {
             val stop = stoppedAt
+            var firstSample = false
             if (launchAt == null && stop != null && mphPrev < 0.5 && dtMs in 1..2_000) {
                 launchAt = (stop + now) / 2   // pulled away somewhere between the two samples
                 launchDist = (v / 2) * (now - launchAt!!) / 1000.0
+                launchStop = stop; launchFirstAt = now; launchFirstV = v; firstSample = true
                 got30 = false; got60 = false; launchPeak = 0.0
+            } else if (launchAt != null && launchFirstAt != 0L) {
+                // Second moving sample: with speed only every ~0.76 s the midpoint can be ±0.38 s off, so run the
+                // first two moving samples back to zero speed (kept between the last stopped and first moving sample).
+                refineLaunch(launchStop, launchFirstAt, launchFirstV, now, v)?.let { est ->
+                    launchAt = est
+                    launchDist = launchFirstV / 2 * (launchFirstAt - est) / 1000.0
+                }
+                launchFirstAt = 0L
             }
             stoppedAt = null
             launchAt?.let { start ->
-                launchDist += (v + vPrev) / 2 * dtMs / 1000.0
+                if (!firstSample) launchDist += (v + vPrev) / 2 * dtMs / 1000.0
                 launchPeak = maxOf(launchPeak, mph)
                 val run = (now - start) / 1000.0
                 crossed(30.0)?.let { c -> if (!got30) { got30 = true; ((c - start) / 1000.0).takeIf { it in 1.0..20.0 }?.let { t = t.copy(zeroTo30 = it) } } }
@@ -450,6 +464,16 @@ object Motion {
         t = t.copy(armed = stoppedAt != null && launchAt == null, rollArmed = rollArmed && stoppedAt == null)
         noteRuns(_state.value.timers, t)
         _state.update { it.copy(timers = t) }
+    }
+
+    /**
+     * When the car started moving, from the first two moving samples ([t1], [v1]) and ([t2], [v2]) assuming steady
+     * acceleration, kept within [stop]..[t1]. Null when they don't show acceleration.
+     */
+    internal fun refineLaunch(stop: Long, t1: Long, v1: Double, t2: Long, v2: Double): Long? {
+        if (t2 <= t1 || v2 <= v1 || v1 <= 0) return null
+        val est = t1 - v1 * (t2 - t1) / (v2 - v1)
+        return est.toLong().coerceIn(stop, t1)
     }
 
     private fun rolling(t0: Timers, mph: Double, mphPrev: Double, now: Long, crossed: (Double) -> Long?): Timers {

@@ -112,4 +112,32 @@ class MotionRealDriveTest {
         assertTrue(s.timers.zeroTo60 == null)
         assertTrue("5-60 across the gap", s.timers.fiveTo60 == null)
     }
+
+    /**
+     * At the car's ~0.76 s speed rate the launch falls anywhere between two samples. Steady 10 mph/s launches at
+     * eight different phases: 0-60 should read 6.0 s each time (the old midpoint guess was off by up to 0.38 s).
+     */
+    @Test fun launchTimeDoesNotDependOnSamplePhase() {
+        for (k in 0 until 8) {
+            Motion.reset()
+            val phase = k * 95L
+            val go = 3_000_000L + phase          // the real moment the car starts moving
+            var t = 3_000_000L - 4 * 760
+            while (t <= go) { Motion.onObdSpeed(0.0, t); t += 760 }
+            while (true) {
+                val v = (t - go) / 100.0          // mph, 10 mph/s
+                Motion.onObdSpeed(minOf(v, 65.0) * 1.609344, t)
+                if (v >= 65) break
+                t += 760
+            }
+            assertEquals("phase $phase ms", 6.0, Motion.state.value.timers.zeroTo60!!, 0.03)
+            assertEquals("phase $phase ms", 3.0, Motion.state.value.timers.zeroTo30!!, 0.03)
+        }
+    }
+
+    @Test fun refineLaunchStaysBetweenSamples() {
+        assertEquals(1_000L, Motion.refineLaunch(1_000, 1_760, 2.0, 2_520, 2.1))   // barely accelerating: clamp to the stop
+        assertEquals(1_380L, Motion.refineLaunch(1_000, 1_760, 2.0, 2_520, 6.0))   // steady: 2 m/s at 5.26 m/s² → 0.38 s back
+        assertEquals(null, Motion.refineLaunch(1_000, 1_760, 2.0, 2_520, 2.0))
+    }
 }
