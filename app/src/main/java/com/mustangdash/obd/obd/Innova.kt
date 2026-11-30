@@ -154,24 +154,6 @@ object InnovaProtocol {
         return out
     }
 
-    /**
-     * Puts RPM (0C) in every other slot and speed (0D) in every fourth, so the dashboard refreshes
-     * several times per round: e.g. 0C 0D 11 04 0C 10 s1 0C 0D s2 s3.
-     */
-    fun interleaveFast(fast: List<Int>, extra: List<Int>): List<Int> {
-        val hasRpm = 0x0C in fast
-        val hasSpeed = 0x0D in fast
-        val others = fast.filter { it != 0x0C && it != 0x0D } + extra
-        val out = mutableListOf<Int>()
-        others.forEachIndexed { i, p ->
-            if (hasRpm && i % 2 == 0) out += 0x0C
-            if (hasSpeed && i % 4 == 0) out += 0x0D
-            out += p
-        }
-        if (out.isEmpty()) { if (hasRpm) out += 0x0C; if (hasSpeed) out += 0x0D }
-        return out
-    }
-
     /** `42` payload: streaming/one-shot list of mode 01 PIDs. */
     fun pidList(pids: List<Int>, intervalMs: Int = 100): ByteArray {
         val b = ByteArray(3 + pids.size)

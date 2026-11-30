@@ -791,8 +791,8 @@ object ObdManager {
         delay(400)
     }
 
-    private data class StreamMode(val intervalMs: Int, val repeatFast: Boolean) {
-        override fun toString() = "$intervalMs ms" + if (repeatFast) " with repeated RPM/speed" else ""
+    private data class StreamMode(val intervalMs: Int) {
+        override fun toString() = "$intervalMs ms"
     }
 
     /**
@@ -800,7 +800,7 @@ object ObdManager {
      * nothing: the adapter drops duplicates (every PID came equally often in the 2026-11-29 drives), so a PID
      * updates once per list cycle (~95 ms per entry) and the way to faster speed is a shorter list.
      */
-    private val STREAM_MODES = listOf(StreamMode(50, false), StreamMode(100, false))
+    private val STREAM_MODES = listOf(StreamMode(50), StreamMode(100))
 
     /** The short list for [performanceFocus]. */
     private val PERF_PIDS = listOf(0x0C, 0x0D, 0x11, 0x10)
@@ -874,8 +874,7 @@ object ObdManager {
                 val mode = STREAM_MODES[modeIdx]
                 val focus = performanceFocus
                 val extra = List(minOf(3, slow.size)) { slow[(slowIdx + it) % slow.size] }
-                val list = (if (focus) PERF_PIDS.filter { it in byNum }
-                    else if (mode.repeatFast) InnovaProtocol.interleaveFast(fast, extra) else fast + extra)
+                val list = (if (focus) PERF_PIDS.filter { it in byNum } else fast + extra)
                     .ifEmpty { defaultInnovaPids.take(5) }
                 val started = innovaOps.withLock { d.startStream(list, mode.intervalMs) }
                 if (started == null && modeIdx < STREAM_MODES.lastIndex) {

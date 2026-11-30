@@ -92,10 +92,8 @@ class InnovaProtocolTest {
         assertEquals(14403, mv)
     }
 
-    @Test fun interleaveRepeatsRpmAndSpeed() {
-        val list = InnovaProtocol.interleaveFast(listOf(0x0C, 0x0D, 0x11, 0x04, 0x10), listOf(0x05, 0x2F, 0x46))
-        // RPM before every second other PID, speed before every fourth.
-        assertEquals("0C 0D 11 04 0C 10 05 0C 0D 2F 46", list.joinToString(" ") { "%02X".format(it) })
+    @Test fun pidListEncodesIntervalAndPids() {
+        val list = listOf(0x0C, 0x0D, 0x11, 0x04, 0x0C, 0x10, 0x05, 0x0C, 0x0D, 0x2F, 0x46)
         assertEquals("AD 42 0E 32 00 01 0C 0D 11 04 0C 10 05 0C 0D 2F 46 0D",
             hex(InnovaProtocol.encode(InnovaProtocol.CMD_SET_PIDS, InnovaProtocol.pidList(list, 50))))
     }
