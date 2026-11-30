@@ -17,7 +17,8 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
   open the adapter streams only RPM/speed/throttle/airflow, so speed updates about twice as often; "Stop fully to arm".
 - **Engine**: every sensor the PCM reports, grouped (temperatures, fuel and trims, air and ignition, electrical, counters)
 - **Trip**: This drive / Since fill-up / Trip A (saved across restarts; a fill-up is spotted from the fuel level),
-  economy, distance, fuel used, drive time, average and top speed, peak RPM, and the last 20 drives with their mpg
+  economy, distance, fuel used, drive time, average and top speed, peak RPM, and the last 20 drives with their mpg.
+  Enter the pumped amount at a fill-up to calibrate the airflow-based fuel estimate
 - **Vehicle**: what the head unit's CAN box reports (climate, outside temperature, headlights, reverse, last button),
   GPS compass, altitude and speedometer error, and tire pressures (read every 5 min while stopped)
 - **Codes**: check-engine status, emissions readiness, and trouble codes from every module (engine, ABS, airbags,
@@ -29,7 +30,7 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
   charging, voltage high, low tire, or the check-engine light; limits in Setup, tap to hide for 10 minutes.
   At night (headlights on) the whole dash dims.
 - **Setup**: adapter scan/connect, units, mini gauges, warnings and shift light, winter mode. **Tools**: raw terminal,
-  drive recorder (one CSV per drive, copied to the USB stick), CAN box recorder, head-unit probe and log export.
+  drive recorder (one CSV per drive, copied to the USB stick; tap one for a speed/rpm chart), CAN box recorder, head-unit probe and log export.
 
 ## About the HT500
 The HT500 isn't a real ELM327. MustangDash talks to it with Innova's own protocol over Classic Bluetooth (`OBDII`):

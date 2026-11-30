@@ -31,7 +31,9 @@
    G-meter fixed for the real ~0.76 s speed rate; the HT500 drops duplicate PIDs from a stream list (so a shorter
    list is the only way to faster updates → Performance focus mode); module-scan late/truncated replies handled;
    warnings banner, shift light, night dim, saved trips (drive / fill-up / trip A / history), drive recorder CSVs,
-   rolling 5-60 mph timer (arms under 5 mph without a stop).
+   rolling 5-60 mph timer (arms under 5 mph without a stop), drive chart (Tools → Drives), fuel calibration from the
+   pumped amount (TripBook.learn), warnings ignore stale readings (ObdManager.valueAgeMs), fast readings cleared
+   when the engine stops, Performance focus alternates 60 s short list / 15 s normal list (so temps keep updating).
    Replay car logs: `tools/log_extract.py` → CSVs, then `MUSTANGDASH_REPLAY_DIR=<dir> ./gradlew testDebugUnitTest --tests '*DriveReplayTest*'`.
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
    Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.
