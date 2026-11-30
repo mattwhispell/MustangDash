@@ -10,19 +10,26 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
 
 ## Using it
 - Plug the adapter in, turn the ignition ON, and open the app. It scans and connects to a device named `OBDII` automatically, and remembers it after that.
-- **Drive**: tach with speed, RPM and the estimated gear, plus six key values (coolant, trans temp, voltage, fuel, mpg, intake air)
+- **Drive**: tach with speed, RPM, the estimated gear and a shift light (lamps, then a flashing bezel at the shift
+  point set in Setup), plus six key values (coolant, trans temp, voltage, fuel, mpg, intake air)
 - **Performance**: G-meter (from the OBD speed and GPS heading, or an accelerometer if the device has one), peak g,
-  estimated power and torque, and run timers (0-30, 0-60, 60-0, quarter mile with trap speed)
+  estimated power and torque, and run timers (0-30, 0-60, 60-0, quarter mile with trap speed). While this page is
+  open the adapter streams only RPM/speed/throttle/airflow, so speed updates about twice as often; "Stop fully to arm".
 - **Engine**: every sensor the PCM reports, grouped (temperatures, fuel and trims, air and ignition, electrical, counters)
-- **Trip**: average and instant economy, distance, fuel used, trip time, average and top speed, peak RPM
+- **Trip**: This drive / Since fill-up / Trip A (saved across restarts; a fill-up is spotted from the fuel level),
+  economy, distance, fuel used, drive time, average and top speed, peak RPM, and the last 20 drives with their mpg
 - **Vehicle**: what the head unit's CAN box reports (climate, outside temperature, headlights, reverse, last button),
-  GPS compass, altitude and speedometer error, and the tire-pressure panel (values still to come)
+  GPS compass, altitude and speedometer error, and tire pressures (read every 5 min while stopped)
 - **Codes**: check-engine status, emissions readiness, and trouble codes from every module (engine, ABS, airbags,
   body, climate, power steering…) through the HT500's module scan; clearing codes only with an ELM327 adapter
 - **Climate**: A/C, recirculation, defrost, rear defrost, fan and temperature buttons on the Vehicle page, and a
   winter mode (Setup) that turns on max defrost, rear defrost and full heat when the car starts cold
 - **CarPlay**: opens ZLINK5. With "Mini gauges" on (Setup), speed, RPM and coolant float on top of CarPlay.
-- **Setup**: adapter scan/connect, units, mini gauges. **Tools**: raw terminal, CAN box recorder, head-unit probe and log export.
+- **Warnings**: a banner over the top bar on every page (plus a chime) for coolant or transmission too hot, not
+  charging, voltage high, low tire, or the check-engine light; limits in Setup, tap to hide for 10 minutes.
+  At night (headlights on) the whole dash dims.
+- **Setup**: adapter scan/connect, units, mini gauges, warnings and shift light, winter mode. **Tools**: raw terminal,
+  drive recorder (one CSV per drive, copied to the USB stick), CAN box recorder, head-unit probe and log export.
 
 ## About the HT500
 The HT500 isn't a real ELM327. MustangDash talks to it with Innova's own protocol over Classic Bluetooth (`OBDII`):

@@ -27,6 +27,11 @@
   (instructions are quickened, so names/fields only).
 
 ## Pick up here
+0. **Overnight 2026-11-29/30** (branch `overnight-2026-11-30`, see [docs/overnight-report.md](docs/overnight-report.md)):
+   G-meter fixed for the real ~0.76 s speed rate; the HT500 drops duplicate PIDs from a stream list (so a shorter
+   list is the only way to faster updates → Performance focus mode); module-scan late/truncated replies handled;
+   warnings banner, shift light, night dim, saved trips (drive / fill-up / trip A / history), drive recorder CSVs.
+   Replay car logs: `tools/log_extract.py` → CSVs, then `MUSTANGDASH_REPLAY_DIR=<dir> ./gradlew testDebugUnitTest --tests '*DriveReplayTest*'`.
 1. On the laptop: `git pull`, then `./gradlew assembleDebug` (needs `local.properties` and JDK 17, see CLAUDE.md).
    Install `app/build/outputs/apk/debug/app-debug.apk` on the Dynavin.
 2. Done 2026-11-29: guided CAN-box capture (decoded in [docs/dynavin-mcu-protocol.md](docs/dynavin-mcu-protocol.md): the

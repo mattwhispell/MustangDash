@@ -1,0 +1,62 @@
+# Overnight report (2026-11-29 → 30)
+
+Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\app-debug.apk` (debug build of
+the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
+This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
+
+## Status as of 23:15 (first checkpoint)
+
+### Fixed from your car logs
+- **G-meter was dead on the car.** The adapter sends speed only about once every 0.76 s, and the G-meter needed
+  4 speed readings within 1.5 s, so it never showed anything (0.08 g at most over all four drives). Now it works
+  with the real rate. Replaying your drives: 0.41 g on the 20:54 full-throttle pull (4 → 131 km/h), 0.15-0.29 g in
+  normal driving.
+- **"Repeated RPM/speed" stream mode did nothing.** The HT500 drops duplicate PIDs from a list: RPM, speed,
+  throttle, load and airflow all came exactly equally often. Removed it. Instead, while the **Performance** page is
+  open the adapter streams only RPM/speed/throttle/airflow with no list swaps, which should roughly double the
+  speed update rate and stop a list swap from cutting a launch. (Your 20:54 pull wasn't timed: it was a rolling
+  start, right after a 3-second gap from a list swap.)
+- **Module scan answers were shifted by one module** (22:02): modules 02 and 1F never sent the end of their long
+  reply, and every later answer got filed under the wrong module. The app now uses a reply whose end never comes,
+  and files a late reply under the module it names.
+- **The app tried to connect to a phone** at 22:04. Most likely a tap on the Setup device list just as it re-sorted
+  by signal strength. The list no longer re-sorts, every connect logs why it started, and two connect attempts
+  can't run at once anymore (two did at 22:07).
+
+### New
+- **Warnings banner** on every page, replacing the top bar while active (amber, or blinking red for critical),
+  plus a chime: coolant over 235 °F, trans over 240 °F, under 12.4 V with the engine running, over 15.2 V, tire
+  under 28 psi, check-engine light on. All limits are in Setup → "Warnings and shift light". Tap the banner to hide
+  it for 10 min. The check-engine status is now re-read every 5 minutes, so a new light shows without a code read.
+- **Shift light** on the Drive tach: five lamps across the top of the dial over the last 800 rpm, then lamps and
+  bezel flash at the shift point (default 6,000 rpm, set in Setup).
+- **Night dim**: with the headlights on (from the CAN box) the whole dash dims. Can be turned off in Setup.
+- **Trip page**: tabs for *This drive*, *Since fill-up* and *Trip A*, all saved across restarts. A new drive starts
+  after 10 minutes without data. A fill-up is detected when the fuel level jumps 15% or more while stopped (or tap
+  "Filled up"). The right side lists your last 20 drives with mpg.
+- **Drive recorder** (Tools → Drives): one CSV per drive, 4 rows a second (speed, rpm, throttle, load, airflow,
+  coolant, trans, volts, gear, g, fuel rate; no GPS position). It lands in the logs folder and gets copied to the
+  USB stick with the logs. On by default.
+- **Performance page**: shows "Stop fully to arm" / "Armed: timing the next launch" under the run times.
+
+### Couldn't do
+- **Climate status decoding (backlog 1):** the CAN box recording from 22:00 (with your front-defrost, fan and
+  recirc presses) never reached the USB stick. Only the 21:00 recording is there, with no climate in it. Next time
+  you're in the car: Tools → CAN box, check that it says "Recording…", press a few climate buttons, then stop the
+  recording and wait a minute before pulling the stick.
+
+## Try in the car
+1. Drive page: the shift light lights at 5,200-6,000 rpm (or set a lower shift point in Setup to see it safely).
+2. Performance page open, stopped: does it say "Armed"? Pull away: does it time 0-30/0-60? Do the g numbers look
+   believable (about 0.2-0.4 g in normal driving)? The log should say "Performance focus: streaming
+   RPM/speed/throttle/MAF only". **Untested:** whether the adapter really speeds up with a 4-PID list.
+3. Codes → Read: does the module scan list modules with sensible names, and no "late reply" mix-ups?
+4. Trip page after two drives: does *This drive* reset after the car sat 10+ minutes, and does *Recent drives*
+   show the earlier one?
+5. Turn the headlights on: the dash should dim.
+6. Pull the USB stick: there should be a `drives/` folder with a CSV per drive.
+
+## Needs your decision
+- Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change
+  them in Setup if you want. If you'd rather have them blank or off by default, say so.
+- The drive recorder is on by default (~1 MB per hour). Turn it off in Tools → Drives if you don't want it.
