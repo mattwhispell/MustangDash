@@ -62,6 +62,7 @@ fun DriveScreen() {
     val state by ObdManager.state.collectAsState()
     val speed = values["speed"]?.let { Units.speed(it, imperial) }
     val car by CarBus.state.collectAsState()
+    val warn by com.mustangdash.obd.warn.Warnings.settings.collectAsState()
     val gear = when {
         state !is ConnState.Live -> null
         car.reverse == true -> "R"
@@ -79,7 +80,7 @@ fun DriveScreen() {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Box(Modifier.width(tach).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Tachometer(values["rpm"], speed?.let { "%.0f".format(it) } ?: "--", if (imperial) "MPH" else "KM/H", Modifier.size(tach),
-                    gear = gear)
+                    gear = gear, shiftRpm = warn.shiftRpm.toDouble().takeIf { warn.shiftLight })
                 if (state !is ConnState.Live) {
                     Caps("No live data", Modifier.align(Alignment.BottomCenter), color = DashColors.Faint)
                 }
@@ -146,7 +147,8 @@ fun PerformanceScreen() {
                     }
                     values[Derived.GEAR]?.let { g -> MeterRow("Gear (estimated)", "%.0f".format(g), "", frac(g, 0.0, 6.0)) }
                 }
-                Text("G: ${m.source}. Power and torque are estimates from airflow, not a dyno.", fontSize = 11.sp, color = DashColors.Faint, maxLines = 2)
+                Text("G: ${m.source}. Power: estimate from airflow.", fontSize = 11.sp, color = DashColors.Faint, maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             // Timers
             DashCard(Modifier.width(timersW).fillMaxHeight(), title = "Runs") {

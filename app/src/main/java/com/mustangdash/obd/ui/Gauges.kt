@@ -1,6 +1,10 @@
 package com.mustangdash.obd.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -65,9 +69,13 @@ fun Tachometer(
     redline: Double = 6500.0,   // 3.7L Cyclone fuel cut is ~7000
     /** Shown in a badge in the open bottom of the dial ("3", "R", "–"); null hides it. */
     gear: String? = null,
+    /** Shift light: five lamps light up over the last 800 rpm before this, then everything flashes. Null = off. */
+    shiftRpm: Double? = null,
 ) {
     val frac by animateFloatAsState(((rpm ?: 0.0) / maxRpm).toFloat().coerceIn(0f, 1f), tween(160), label = "rpm")
-    val shift = (rpm ?: 0.0) >= redline
+    val shift = (rpm ?: 0.0) >= (shiftRpm ?: redline)
+    val flash by rememberInfiniteTransition(label = "shift").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(140), RepeatMode.Reverse), label = "flash")
     val measurer = rememberTextMeasurer()
     Box(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -121,6 +129,27 @@ fun Tachometer(
                     drawText(res, topLeft = Offset(c.x + tr * cos(a).toFloat() - res.size.width / 2f,
                         c.y + tr * sin(a).toFloat() - res.size.height / 2f))
                 }
+            }
+            // Shift light: lamps across the top of the face, inside the numbers.
+            if (shiftRpm != null) {
+                val v = rpm ?: 0.0
+                val lampR = d * 0.013f
+                val gapX = d * 0.038f
+                for (i in 0 until 5) {
+                    val at = shiftRpm - 800 + i * 200
+                    val on = v >= at
+                    val color = when {
+                        shift -> if (flash > 0.5f) Color.White else DashColors.AccentGlow
+                        !on -> DashColors.Track
+                        i < 3 -> DashColors.Warn
+                        else -> DashColors.AccentGlow
+                    }
+                    val p = Offset(c.x + (i - 2) * gapX, c.y - r * 0.58f)
+                    if (on) drawCircle(color.copy(alpha = 0.25f), lampR * 1.6f, p)
+                    drawCircle(color, lampR, p)
+                }
+                // Past the shift point the whole bezel flashes too.
+                if (shift) drawCircle(DashColors.AccentGlow.copy(alpha = 0.35f + 0.5f * flash), d / 2 - 2f, c, style = Stroke(d * 0.012f))
             }
             // Needle tip marker
             val a = Math.toRadians((ARC_START + sweep).toDouble())

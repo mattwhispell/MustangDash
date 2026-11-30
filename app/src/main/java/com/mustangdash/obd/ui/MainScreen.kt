@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +95,10 @@ fun MainScreen(onRequestPermissions: () -> Unit) {
                 }
             }
         }
+        // Night: the CAN box says the headlights are on, so dim the whole dash (touches pass through).
+        val car by CarBus.state.collectAsState()
+        val ws by Warnings.settings.collectAsState()
+        if (ws.nightDim && car.headlights == true) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter)) {
             Snackbar(it, containerColor = DashColors.PanelHi, contentColor = DashColors.Text)
         }
