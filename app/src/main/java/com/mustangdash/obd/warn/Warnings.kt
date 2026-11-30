@@ -51,12 +51,25 @@ object WarningRules {
     const val RPM_MAX_AGE_MS = 10_000L
     /** Other readings older than this are ignored (trans temp is read every 5 min, slow PIDs rotate every ~2 min). */
     const val VALUE_MAX_AGE_MS = 6 * 60_000L
+    /**
+     * Trans temp only comes from the tire/trans service read: every 5 min at stops, but on the highway only once it's
+     * 10 min overdue. While the engine runs, accept it this old so the hot-trans check isn't blind between reads.
+     */
+    const val SERVICE_VALUE_MAX_AGE_MS = 16 * 60_000L
 
     /** [ageMs] gives how old each reading is (null: unknown, treated as fresh); [rangeKm] is the distance to empty, if known. */
     fun evaluate(all: Map<String, Double>, tires: TireState?, milOn: Boolean?, s: WarnSettings, imperial: Boolean,
                  rangeKm: Double? = null, ageMs: (String) -> Long? = { null }): List<Warning> {
         if (!s.enabled) return emptyList()
-        val v = all.filterKeys { k -> (ageMs(k) ?: 0L) <= if (k == "rpm") RPM_MAX_AGE_MS else VALUE_MAX_AGE_MS }
+        fun fresh(k: String, maxMs: Long) = (ageMs(k) ?: 0L) <= maxMs
+        val engineOn = fresh("rpm", RPM_MAX_AGE_MS) && (all["rpm"] ?: 0.0) > 500
+        val v = all.filterKeys { k ->
+            fresh(k, when {
+                k == "rpm" -> RPM_MAX_AGE_MS
+                k == "ford_tft" && engineOn -> SERVICE_VALUE_MAX_AGE_MS
+                else -> VALUE_MAX_AGE_MS
+            })
+        }
         fun temp(c: Double) = if (imperial) "%.0f°F".format(cToF(c)) else "%.0f°C".format(c)
         val out = mutableListOf<Warning>()
         v["coolant"]?.let { c -> if (cToF(c) >= s.coolantF) out += Warning("coolant", "Engine hot", "Coolant ${temp(c)}", critical = true) }

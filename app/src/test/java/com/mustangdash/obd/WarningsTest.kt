@@ -64,6 +64,20 @@ class WarningsTest {
         assertTrue(WarningRules.evaluate(v, null, null, s, true) { 600_000L }.none { it.id == "coolant" })
     }
 
+    /** Highway: trans temp is read only every ~15 min while moving, so a 12 min old reading still counts while running. */
+    @Test fun transTempFromServiceReadCountsWhileRunning() {
+        val s = WarnSettings()
+        val v = mapOf("rpm" to 2000.0, "ford_tft" to 120.0)   // 248 °F
+        val age12min: (String) -> Long = { k -> if (k == "ford_tft") 12 * 60_000L else 500L }
+        assertTrue("trans" in WarningRules.evaluate(v, null, null, s, true, ageMs = age12min).map { it.id })
+        // Older than one overdue service cycle: ignored.
+        assertTrue(WarningRules.evaluate(v, null, null, s, true) { k -> if (k == "ford_tft") 17 * 60_000L else 500L }.isEmpty())
+        // Engine off (stale rpm): back to the normal 6 min limit.
+        assertTrue(WarningRules.evaluate(v, null, null, s, true) { k -> if (k == "ford_tft") 12 * 60_000L else 60_000L }.isEmpty())
+        // Other slow values keep the 6 min limit even while running.
+        assertTrue(WarningRules.evaluate(mapOf("rpm" to 2000.0, "coolant" to 120.0), null, null, s, true, ageMs = { k -> if (k == "coolant") 12 * 60_000L else 500L }).isEmpty())
+    }
+
     @Test fun fuelLowShowsRangeLeft() {
         val s = WarnSettings()
         val w = WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true, rangeKm = 48.28).single()
