@@ -23,3 +23,14 @@
 - 23:14 Backlog 7 done: DriveRecorder (drives/drive_<time>.csv, 4 Hz, default on) + Tools → Drives tab. Test + emulator screenshot.
 - 23:14 Rolling wrap-up #1: report, README, HANDOFF; build+tests green; APK copied to E:\app-debug.apk; pushed.
 - 23:16 Root cause of the missing 22:00 recording: cold-boot storage not ready → LogStore + McuTap file opens failed silently. Both now buffer+retry; McuTap retries dynavinos for 2 min. App launches clean on emulator.
+- 23:17 GearRealDriveTest: the 20:54 pull reads 1→2→3→4→5→6 (1st to 68 km/h @6100, 2nd to 127 km/h @6300).
+- 23:17 Rolling wrap-up #2 and end of session 1: build + 48 tests green, APK copied to E:\app-debug.apk, pushed, lock released.
+  Ideas for the next session (in order):
+  1. Emulator check of Trip and Tools → Drives at 800x480/160 (only 1024x600 checked so far).
+  2. Remove the now-dead repeat-PID code (StreamMode.repeatFast, InnovaProtocol.interleaveFast + its test) once
+     nothing else needs it; keep behaviour the same.
+  3. Vehicle page: light the Defrost/Rear defrost toggles from real climate state; blocked until a climate recording
+     exists (the cold-boot fix should produce one on the next drive).
+  4. Performance: a 5-60 mph rolling-start timer (most launches in the logs are rolling).
+  5. Code health: split ObdManager's Innova stream loop into its own file (no behaviour change), more tests.
+  6. Keep docs/overnight-report.md current (newest on top) at each wrap-up.
