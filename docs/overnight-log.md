@@ -71,3 +71,4 @@
   and 8+ L within ±40%. ObdManager multiplies the fuel rate by it. Saved in trips.txt ("cal", "lasttank").
   3 TripBookTest cases. Emulator: card, keypad, Save checked at 1024x600. Green.
 - 00:15 Clear-codes dialog was clipped at 1024x600 (dialogs use the system density, not the theme's): the "engine OFF, ignition ON" line was cut off. Smaller, shorter text, that line first. Emulator checked (opened and cancelled, demo mode).
+- 00:17 Self-review of this session's diff. Fixed in fuel calibration: entering the amount a few km after an auto-detected fill-up now still uses the tank before it (until 20 km), and a tank is compared only once even if rejected. Test extended. Green.

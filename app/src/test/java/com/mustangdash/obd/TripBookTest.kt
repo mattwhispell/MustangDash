@@ -90,6 +90,7 @@ class TripBookTest {
         b.add(t + 1_000, 1.0, 0.0, 1.0, 700.0, 95.0)   // fuel jumps while stopped
         assertNotNull(b.lastTank)
         assertTrue(b.fill.distanceKm < 0.1)
+        b.drive(t + 2_000, 5, 60.0, 10.0)   // drove 5 km before entering the amount: still the tank before
         b.filledUp(16.0)   // close to the estimate: factor ~0.96
         assertEquals(16.0 / b.calFactor, 16.0 / 0.96, 0.4)
         assertEquals(1, b.calCount)

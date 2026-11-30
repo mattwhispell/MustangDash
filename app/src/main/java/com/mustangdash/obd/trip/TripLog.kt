@@ -78,19 +78,20 @@ class TripBook(
     }
 
     /**
-     * The pump put [actualL] litres in. With the fill-up trip just reset (auto-detected) it's checked against
-     * [lastTank]; otherwise the current fill-up trip is closed first. Returns what happened, for the screen and log.
+     * The pump put [actualL] litres in. Within 20 km of an auto-detected fill-up it's checked against [lastTank];
+     * otherwise the current fill-up trip is closed first and becomes the tank. Returns what happened, for the screen and log.
      */
     fun filledUp(actualL: Double?): String {
-        if (fill.distanceKm >= 2.0 || lastTank == null) newTank()
+        // Just after an auto-detected fill-up (fill-up trip still short) the amount belongs to the tank before it.
+        if (lastTank == null || fill.distanceKm >= 20.0) newTank()
         val tank = lastTank
         if (actualL == null) return "Fill-up trip reset"
         if (tank == null) return "Fill-up trip reset; no earlier tank to compare the pumped amount with"
+        lastTank = null   // each tank is compared once, used or not
         val r = learn(calFactor, calCount, tank.fuelL, actualL, tank.distanceKm)
             ?: return "Fill-up trip reset. Pumped amount not used: needs a tank of 40+ km and 8+ L, within 40%% of the estimate (estimate was %.1f L)".format(Locale.US, tank.fuelL)
         val before = calFactor
         calFactor = r.first; calCount = r.second
-        lastTank = null   // each tank counts once
         return "Fuel calibration ×%.3f → ×%.3f (pumped %.1f L, estimated %.1f L over %.0f km)".format(Locale.US, before, calFactor, actualL, tank.fuelL, tank.distanceKm)
     }
 

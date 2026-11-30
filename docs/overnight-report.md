@@ -21,7 +21,7 @@ This report is updated through the day (you asked for work to continue past 3:40
   now asks (optionally) how many gallons you pumped. If you filled to the click, the app compares that with its
   estimate for the tank you just refilled and corrects all future fuel/mpg numbers (averaged over up to 5 tanks;
   ignored for tanks under 25 miles or more than 40% off). The footnote under Recent drives shows the factor. This
-  also works after the app spotted the fill-up by itself: just enter the gallons afterwards.
+  also works after the app spotted the fill-up by itself: enter the gallons within the first ~12 miles.
 - **Drive chart:** in Tools → Drives, tap a drive to see its speed (red) and rpm over the whole drive, plus
   duration, distance, top speed, peak rpm and max coolant. Tap Close (or the drive again) to go back. Checked on
   the emulator with your 20:37 drive rebuilt from the log: the 20:54 pull shows as a spike to 81 mph / 6,317 rpm.
