@@ -72,3 +72,7 @@
   3 TripBookTest cases. Emulator: card, keypad, Save checked at 1024x600. Green.
 - 00:15 Clear-codes dialog was clipped at 1024x600 (dialogs use the system density, not the theme's): the "engine OFF, ignition ON" line was cut off. Smaller, shorter text, that line first. Emulator checked (opened and cancelled, demo mode).
 - 00:17 Self-review of this session's diff. Fixed in fuel calibration: entering the amount a few km after an auto-detected fill-up now still uses the tank before it (until 20 km), and a tank is compared only once even if rejected. Test extended. Green.
+- 00:17 Rolling wrap-up #4 and end of session 2: report/README/HANDOFF current, build + all tests green, pushed, APK on E:. Lock released.
+  Ideas for the next session: (1) climate decode once a recording with climate presses exists (backlog 1, still
+  blocked); (2) the next car logs: check Performance focus rate (log 'Stream window' lines), cold-boot recording,
+  5-60; (3) code health: split ObdManager's Innova stream loop into its own file (no behaviour change).

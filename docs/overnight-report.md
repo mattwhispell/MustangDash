@@ -4,7 +4,7 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
-## Status as of 00:02 (second checkpoint)
+## Status as of 00:17 (session 2)
 
 - **Rolling 5-60 mph timer** on the Performance page (most of your launches are rolling, so 0-60 never fired).
   It arms whenever you're under 5 mph without a full stop ("Armed: rolling 5-60"), times from the moment speed
@@ -31,6 +31,10 @@ This report is updated through the day (you asked for work to continue past 3:40
 - With the engine off (no live data for 8 s) the RPM/speed/throttle gauges now show "--" instead of freezing on
   the last value. Temperatures and fuel level keep their last reading.
 - 0-60 timing now ends when you lift (like the 5-60), instead of staying "running" 40 s after every pull-away.
+- The "Clear codes" confirmation was cut off on the 1024x600 screen (the "engine OFF, ignition ON" line didn't
+  show). Shortened, with that line first.
+- Re-read session 1's cold-boot and connect changes: no problems found. Scanned all 11 car logs for errors:
+  nothing new (the many connect failures were all while the head unit's Bluetooth was off, already handled).
 - Removed the dead "repeated RPM/speed" code (no behaviour change).
 - Checked Trip and Tools → Drives at 800x480: both fit.
 
@@ -97,3 +101,5 @@ This report is updated through the day (you asked for work to continue past 3:40
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change
   them in Setup if you want. If you'd rather have them blank or off by default, say so.
 - The drive recorder is on by default (~1 MB per hour). Turn it off in Tools → Drives if you don't want it.
+- Fuel calibration only learns from tanks you enter gallons for. If you'd like it to also use the fuel-level
+  gauge on its own (less accurate), say so.
