@@ -150,7 +150,9 @@ fun TripScreen() {
             // Which trip: tabs, plus that trip's own action.
             Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("This drive", "Since fill-up", "Trip A").forEachIndexed { i, label ->
+                // The drive only closes when new data arrives, so after a restart it still holds the previous one.
+                val stale = !drive.empty && System.currentTimeMillis() - drive.lastAt > TripBook.NEW_DRIVE_GAP_MS
+                listOf(if (stale) "Last drive" else "This drive", "Since fill-up", "Trip A").forEachIndexed { i, label ->
                     val on = i == sel
                     Box(
                         Modifier.fillMaxHeight().clip(CardShape).background(if (on) DashColors.PanelHi else DashColors.Panel)
