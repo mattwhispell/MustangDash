@@ -11,7 +11,7 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
 ## Using it
 - Plug the adapter in, turn the ignition ON, and open the app. It scans and connects to a device named `OBDII` automatically, and remembers it after that.
 - **Drive**: tach with speed, RPM, the estimated gear and a shift light (lamps, then a flashing bezel at the shift
-  point set in Setup), plus six key values (coolant, trans temp, voltage, fuel, mpg, intake air)
+  point set in Setup), plus six key values (coolant, trans temp, voltage, fuel with range to empty, mpg, intake air)
 - **Performance**: G-meter (from the OBD speed and GPS heading, or an accelerometer if the device has one), peak g,
   estimated power and torque, and run timers (0-30, 0-60, rolling 5-60, 60-0, quarter mile with trap speed; best 0-60 and 5-60 are saved). While this page is
   open the adapter streams only RPM/speed/throttle/airflow, so speed updates about twice as often; "Stop fully to arm".
@@ -27,7 +27,7 @@ An OBD2 dashboard for a 2013 Mustang V6, built for the Dynavin 8 head unit (an A
   winter mode (Setup) that turns on max defrost, rear defrost and full heat when the car starts cold
 - **CarPlay**: opens ZLINK5. With "Mini gauges" on (Setup), speed, RPM and coolant float on top of CarPlay.
 - **Warnings**: a banner over the top bar on every page (plus a chime) for coolant or transmission too hot, not
-  charging, voltage high, low tire, or the check-engine light; limits in Setup, tap to hide for 10 minutes.
+  charging, voltage high, low tire, low fuel (with the range left), or the check-engine light; limits in Setup, tap to hide for 10 minutes.
   At night (headlights on) the whole dash dims.
 - **Setup**: adapter scan/connect, units, mini gauges, warnings and shift light, winter mode. **Tools**: raw terminal,
   drive recorder (one CSV per drive, copied to the USB stick; tap one for a speed/rpm chart), CAN box recorder, head-unit probe and log export.

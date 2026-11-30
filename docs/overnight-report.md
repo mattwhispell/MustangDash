@@ -4,6 +4,19 @@ Branch: `overnight-2026-11-30` (pushed; nothing merged into `main`). APK: `E:\ap
 the branch). Every commit builds and passes all unit tests. Details per step: [overnight-log.md](overnight-log.md).
 This report is updated through the day (you asked for work to continue past 3:40 AM); newest state on top.
 
+## Status as of 02:10 (session 4)
+
+- **Range on the Drive page:** the fuel tile's label now reads e.g. "FUEL · 339 MI" (the same number as the Trip
+  page's Range card). It says plain "Fuel level" until there's enough driving to know your mpg. Fits at 1024x600
+  and 800x480.
+- **"Fuel low" warning:** when the fuel level drops under 10% of the tank, the banner shows "Fuel low · 8% of the
+  tank · about 30 mi left" with a short (non-critical) chime. Change or switch it off in Setup → Warnings → "Fuel
+  below (% of tank)" (0-25%, steps of 5; 0 = off). Not seen on screen yet (the demo tank is 88% full); covered by a test.
+- New test that the saved best 0-60 survives a restart, isn't replaced by a slower run, and is cleared by the
+  second Reset tap. 64 tests pass.
+- Re-checked session 3's stream-loop tidy-up line by line against the old code: same behaviour.
+- Still no new car logs on the USB stick (newest 22:13), so the climate decode is still waiting.
+
 ## Status as of 01:25 (session 3)
 
 - **Range to empty** on the Trip page (new card next to Instant): fuel level × the 16-gallon tank ÷ your car's own
@@ -117,7 +130,9 @@ This report is updated through the day (you asked for work to continue past 3:40
 10. Trip page: after a 25+ mile tank (or a few drives), Range should show a number; does it roughly match the car's
     own distance-to-empty?
 11. Do a timed run, switch the head unit off and on: Best 0-60 / 5-60 should still be there.
-12. With front defrost already on, start the car with winter mode on: does it switch defrost off? (see above)
+12. Let the tank run under 10% (or set Setup → Fuel below to 25% when you're near a quarter tank): a "Fuel low"
+    banner with the miles left should show, and the Drive page fuel tile should show the range.
+13. With front defrost already on, start the car with winter mode on: does it switch defrost off? (see above)
 
 ## Needs your decision
 - HT500 command `01` is decoded as the freeze-frame read (RepairSolutions2 sends it), which would let the Codes
@@ -126,6 +141,8 @@ This report is updated through the day (you asked for work to continue past 3:40
 - Tank size for the range is 16.0 gal (2013 V6). Range is only as good as the PCM's fuel-level reading near empty.
 - Warning limits are my guesses for the 3.7/6R80 (235 °F coolant, 240 °F trans, 12.4 V / 15.2 V, 28 psi). Change
   them in Setup if you want. If you'd rather have them blank or off by default, say so.
+- An oil-change reminder would need the odometer; the HT500 returns no value for it (service item 03), so the app
+  could only count miles it was connected for. Say if you want that anyway (you'd enter the mileage at each change).
 - The drive recorder is on by default (~1 MB per hour). Turn it off in Tools → Drives if you don't want it.
 - Fuel calibration only learns from tanks you enter gallons for. If you'd like it to also use the fuel-level
   gauge on its own (less accurate), say so.
