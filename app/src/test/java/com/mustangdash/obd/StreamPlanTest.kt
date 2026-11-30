@@ -18,10 +18,33 @@ class StreamPlanTest {
         assertFalse(StreamPlan.focusWindow(false, 0))
     }
 
-    @Test fun normalListRotatesThreeSlowPids() {
+    @Test fun normalListHasCoolantEveryWindowAndRotatesTheRest() {
+        // Coolant (05) is a priority PID: in every window; the other slow ones share the two remaining slots.
         assertEquals(fast + listOf(0x05, 0x0F, 0x2F), StreamPlan.list(false, fast, slow, 0, all))
-        // Wraps around the slow list.
-        assertEquals(fast + listOf(0x46, 0x33, 0x05), StreamPlan.list(false, fast, slow, 3, all))
+        assertEquals(fast + listOf(0x05, 0x46, 0x33), StreamPlan.list(false, fast, slow, 1, all))
+        assertEquals(fast + listOf(0x05, 0x0F, 0x2F), StreamPlan.list(false, fast, slow, 2, all))
+    }
+
+    @Test fun coolantAndVoltageTakeTurns() {
+        val slow2 = slow + 0x42 + listOf(0x06, 0x07, 0x0E)
+        val rounds = (0 until 20).map { StreamPlan.slowPicks(slow2, it) }
+        rounds.forEach { assertEquals(3, it.size); assertEquals(3, it.toSet().size) }
+        assertEquals(listOf(0x05, 0x42), rounds.take(2).map { it.first() })
+        // Every other slow PID still comes round, within (others / 2) windows.
+        val others = slow2 - setOf(0x05, 0x42)
+        assertEquals(others.toSet(), rounds.take((others.size + 1) / 2).flatMap { it.drop(1) }.toSet())
+        // A real list (31 slow PIDs): coolant every 2nd window, so ~30 s apart instead of ~3 min.
+        val real = (0x05..0x50).filter { it !in fast }.take(31).let { if (0x42 in it) it else it + 0x42 }
+        val picks = (0 until 40).map { StreamPlan.slowPicks(real, it) }
+        assertTrue(picks.withIndex().filter { 0x05 in it.value }.map { it.index }.zipWithNext().all { (a, b) -> b - a == 2 })
+    }
+
+    @Test fun withoutPriorityPidsAllThreeRotate() {
+        val plain = listOf(0x0F, 0x2F, 0x46, 0x33)
+        assertEquals(listOf(0x0F, 0x2F, 0x46), StreamPlan.slowPicks(plain, 0))
+        assertEquals(listOf(0x33, 0x0F, 0x2F), StreamPlan.slowPicks(plain, 1))
+        // Only priority PIDs: they rotate like any others.
+        assertEquals(listOf(0x05, 0x42), StreamPlan.slowPicks(listOf(0x05, 0x42), 0))
     }
 
     @Test fun focusListIsShortAndOnlySupported() {

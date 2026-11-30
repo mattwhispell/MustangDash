@@ -24,10 +24,30 @@ object StreamPlan {
     /** Focus alternates: even rounds stream the short list, odd rounds one normal window. */
     fun focusWindow(performanceFocus: Boolean, focusRound: Int) = performanceFocus && focusRound % 2 == 0
 
-    /** The list for one window. [supported] is the set of PIDs the car supports. */
-    fun list(focus: Boolean, fast: List<Int>, slow: List<Int>, slowIdx: Int, supported: Set<Int>): List<Int> {
-        val extra = List(minOf(SLOW_PER_WINDOW, slow.size)) { slow[(slowIdx + it) % slow.size] }
-        return (if (focus) PERF_PIDS.filter { it in supported } else fast + extra).ifEmpty { DEFAULT_PIDS.take(5) }
+    /**
+     * Slow PIDs the warnings and the Drive page lean on (coolant, module voltage). With ~30 slow PIDs rotating 3 per
+     * window, each came round only every ~3 min (13+ min with the Performance page open, past the warnings' 6 min
+     * limit), so one slow slot per window cycles through these instead. The list stays the same length, so RPM and
+     * speed keep their rate (the HT500 splits a fixed ~10 values/s across the list).
+     */
+    val PRIORITY_SLOW = listOf(0x05, 0x42)
+
+    /**
+     * The list for one window. [round] counts the normal (non-focus) windows so far; [supported] is the set of PIDs
+     * the car supports.
+     */
+    fun list(focus: Boolean, fast: List<Int>, slow: List<Int>, round: Int, supported: Set<Int>): List<Int> =
+        (if (focus) PERF_PIDS.filter { it in supported } else fast + slowPicks(slow, round)).ifEmpty { DEFAULT_PIDS.take(5) }
+
+    /** The slow PIDs for normal window [round]: one priority PID (in turn), the rest rotating through the others. */
+    fun slowPicks(slow: List<Int>, round: Int): List<Int> {
+        val pri = PRIORITY_SLOW.filter { it in slow }
+        val rest = slow.filterNot { it in pri }
+        if (pri.isEmpty() || rest.isEmpty()) {
+            return List(minOf(SLOW_PER_WINDOW, slow.size)) { slow[(round * SLOW_PER_WINDOW + it) % slow.size] }
+        }
+        val n = minOf(SLOW_PER_WINDOW - 1, rest.size)
+        return listOf(pri[round % pri.size]) + List(n) { rest[(round * n + it) % rest.size] }
     }
 
     /** Window length; with no slow PIDs there is nothing to rotate, so the window never ends by itself. */

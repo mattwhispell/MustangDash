@@ -49,13 +49,15 @@ object WarningRules {
 
     /** "Engine running" needs an RPM reading this fresh; the last one stays in the map after the engine stops. */
     const val RPM_MAX_AGE_MS = 10_000L
-    /** Other readings older than this are ignored (trans temp is read every 5 min, slow PIDs rotate every ~2 min). */
+    /** Other readings older than this are ignored (slow PIDs come round every ~4 min, coolant and voltage every ~30 s). */
     const val VALUE_MAX_AGE_MS = 6 * 60_000L
     /**
      * Trans temp only comes from the tire/trans service read: every 5 min at stops, but on the highway only once it's
      * 10 min overdue. While the engine runs, accept it this old so the hot-trans check isn't blind between reads.
      */
     const val SERVICE_VALUE_MAX_AGE_MS = 16 * 60_000L
+    /** Fuel level changes slowly and, with the Performance page open, a slow PID can take ~20 min to come round. */
+    const val FUEL_MAX_AGE_MS = 30 * 60_000L
 
     /** [ageMs] gives how old each reading is (null: unknown, treated as fresh); [rangeKm] is the distance to empty, if known. */
     fun evaluate(all: Map<String, Double>, tires: TireState?, milOn: Boolean?, s: WarnSettings, imperial: Boolean,
@@ -67,6 +69,7 @@ object WarningRules {
             fresh(k, when {
                 k == "rpm" -> RPM_MAX_AGE_MS
                 k == "ford_tft" && engineOn -> SERVICE_VALUE_MAX_AGE_MS
+                k == "fuellevel" -> FUEL_MAX_AGE_MS
                 else -> VALUE_MAX_AGE_MS
             })
         }

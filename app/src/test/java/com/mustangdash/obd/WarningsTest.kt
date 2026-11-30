@@ -85,5 +85,8 @@ class WarningsTest {
         assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true).single().detail == "8% of the tank")
         assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 12.0), null, null, s, true).isEmpty())
         assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s.copy(fuelLowPct = 0), true).isEmpty())
+        // Fuel level changes slowly: a 20 min old reading still counts, a 40 min old one doesn't.
+        assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true) { 20 * 60_000L }.isNotEmpty())
+        assertTrue(WarningRules.evaluate(mapOf("fuellevel" to 8.0), null, null, s, true) { 40 * 60_000L }.isEmpty())
     }
 }

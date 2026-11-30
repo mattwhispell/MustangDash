@@ -858,7 +858,7 @@ object ObdManager {
         }
         log("Live streaming started: ${fast.size} fast PIDs + rotating ${slow.size} slow ones")
         nextServiceAt = SystemClock.elapsedRealtime() + 20_000
-        var slowIdx = 0
+        var slowRound = 0
         var focusRound = 0
         var cycle = 0
         var startFailures = 0
@@ -874,14 +874,14 @@ object ObdManager {
                 // trans and voltage (and their warnings) keep updating while the Performance page stays open.
                 if (!performanceFocus) focusRound = 0
                 val focus = StreamPlan.focusWindow(performanceFocus, focusRound)
-                val list = StreamPlan.list(focus, fast, slow, slowIdx, byNum.keys)
+                val list = StreamPlan.list(focus, fast, slow, slowRound, byNum.keys)
                 val started = innovaOps.withLock { d.startStream(list, mode.intervalMs) }
                 if (started == null && modeIdx < STREAM_MODES.lastIndex) {
                     modeIdx++
                     log("Stream mode rejected; falling back to ${STREAM_MODES[modeIdx]}")
                     continue
                 }
-                if (!focus) slowIdx += StreamPlan.SLOW_PER_WINDOW
+                if (!focus) slowRound++
                 if (started != true) {
                     if (++startFailures >= 3) {
                         log("Adapter won't start streaming; re-linking to the car")
