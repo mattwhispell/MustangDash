@@ -1,7 +1,7 @@
 # Overnight work brief (night of 2026-11-29 → 2026-11-30)
 
 You are working alone on MustangDash while the owner sleeps. They asked for non-stop work on the app from
-10:45 PM until about 3:45 AM local time (EST), "researching, looking through logs, decoding, feature planning,
+10:45 PM through the night and the next day (originally until 3:45 AM; extended at ~23:00), "researching, looking through logs, decoding, feature planning,
 implementing, preparing for me to look over in the morning". They gave blanket permission for normal
 development work. Several sessions may be started (10:45, then hourly pick-ups); they share one log and one
 lock so only one works at a time.
@@ -14,7 +14,10 @@ lock so only one works at a time.
    session is working: append one line to `docs/overnight-log.md` ("<time> pick-up exited: session active") and
    stop. Otherwise write the current time into it, and refresh it at least every 15 minutes while you work.
    Delete it when you finish.
-3. **Stop time:** stop starting new work at **03:40 AM**. Before stopping, do section 5.
+3. **No stop time (owner, 2026-11-29 ~23:00: "keep going thru the morning and day too, keep those limits empty").**
+   Keep working through the night, morning and day of 2026-11-30; hourly pick-ups run until 11:45 PM. There is no
+   03:40 cut-off any more. Instead, do a **rolling wrap-up** (section 5) before each session ends and at least every
+   ~2 hours, so the report, the pushed branch and `E:pp-debug.apk` are always current when the owner looks.
 4. Git: work on branch `overnight-2026-11-30` (create it from `main` if it doesn't exist; if it exists, check it
    out). The first session commits the existing uncommitted work there first ("Climate control, winter mode,
    USB auto-copy, module-scan fix"). Commit after every finished piece with a clear message ending in
@@ -85,11 +88,11 @@ Ideas you think of are welcome, as long as they're in scope (this app, its docs,
 - If something fails twice, note it in the log and move on to the next item.
 - Never leave the build broken on the branch: if you can't finish something, revert it before committing.
 
-## 5. Wrap-up (before 03:40, or when the last session ends)
+## 5. Wrap-up (rolling: before each session ends, and every ~2 hours)
 
 1. Make sure the branch builds and all tests pass; commit; push the branch.
 2. Copy the final debug APK to `E:\app-debug.apk` if `E:` is present (only that file).
-3. Write `docs/overnight-report.md` for the owner: what's new (with screenshots described in words, not files),
+3. Write or update `docs/overnight-report.md` for the owner (keep one report, newest state first): what's new (with screenshots described in words, not files),
    what was decoded, what's untested on the car, what to try in the car tomorrow (a short checklist), and
    anything that needs their decision. Plain words, short. Commit and push it.
-4. Delete `docs/overnight-lock.txt` and add a final line to `docs/overnight-log.md`.
+4. When the session ends: delete `docs/overnight-lock.txt` and add a line to `docs/overnight-log.md`.
