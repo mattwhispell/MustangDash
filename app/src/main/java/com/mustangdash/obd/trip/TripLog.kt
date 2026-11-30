@@ -264,6 +264,9 @@ object TripLog {
         return msg
     }
 
+    /** Saves now (power-off warning; the periodic save is every 30 s). */
+    fun saveNow() = save(System.currentTimeMillis())
+
     private fun mutate(f: (TripBook) -> Unit) {
         synchronized(book) { f(book) }
         publish(); save(System.currentTimeMillis())

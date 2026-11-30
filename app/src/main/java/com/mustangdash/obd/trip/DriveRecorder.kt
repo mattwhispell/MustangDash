@@ -90,6 +90,11 @@ object DriveRecorder {
         }
     }
 
+    /** Writes buffered rows out now (power-off warning), waiting up to [timeoutMs]. */
+    fun flushNow(timeoutMs: Long = 1_000) {
+        try { io.submit { try { out?.flush() } catch (_: Throwable) {} }.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
+    }
+
     private fun fmt(x: Double) = if (x == Math.rint(x) && kotlin.math.abs(x) < 1e6) x.toLong().toString() else "%.3f".format(Locale.US, x)
 
     private fun fileName(t: Long) = "drive_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(t))}.csv"

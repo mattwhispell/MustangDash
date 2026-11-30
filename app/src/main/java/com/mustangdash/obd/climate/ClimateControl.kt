@@ -4,11 +4,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import com.mustangdash.obd.MainActivity
 import com.mustangdash.obd.log.LogStore
 import com.mustangdash.obd.obd.ObdManager
 import com.mustangdash.obd.probe.CarBus
 import com.mustangdash.obd.probe.McuTap
+import com.mustangdash.obd.trip.DriveRecorder
+import com.mustangdash.obd.trip.TripLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,20 +71,27 @@ object ClimateControl {
         CarBus.onAccOn = { onCarStart("ignition on") }
         // Power-off warning from quick boot: copy the logs to the USB stick before the app is stopped.
         try {
-            appContext.registerReceiver(object : BroadcastReceiver() {
+            register(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     LogStore.write("Head unit powering down (${i.action}); copying logs to USB")
+                    // Save the trip totals and the drive CSV's last rows first, so the copy has them.
+                    TripLog.saveNow()
+                    DriveRecorder.flushNow()
                     LogStore.syncToUsbNow()
                 }
             }, IntentFilter().apply { addAction(PREQB_POWEROFF); addAction(QB_POWEROFF) })
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) { LogStore.write("Power-off receiver not registered: $t") }
         // While the app is running, the head unit's quick-boot wake also arrives here.
         try {
-            appContext.registerReceiver(object : BroadcastReceiver() {
+            register(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) = onCarStart("head unit woke up")
             }, IntentFilter(QB_POWERON))
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) { LogStore.write("Power-on receiver not registered: $t") }
     }
+
+    /** These broadcasts come from the system (quick boot), so the receiver must be exported (API 33+ insists on saying so). */
+    private fun register(r: BroadcastReceiver, f: IntentFilter) =
+        ContextCompat.registerReceiver(appContext, r, f, ContextCompat.RECEIVER_EXPORTED)
 
     fun update(f: (WinterSettings) -> WinterSettings) {
         val s = f(_winter.value)
