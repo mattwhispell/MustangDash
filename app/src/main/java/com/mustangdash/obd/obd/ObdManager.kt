@@ -978,7 +978,7 @@ object ObdManager {
      * Tire pressures and trans temp through the HT500's service-check reads (~3 s each, the first up to ~12 s). Runs
      * between stream windows with the stream stopped: every 5 min, or 2 min while the sensors haven't reported.
      * With [tires] false (the overdue read while moving) only trans temp and the check-engine light are read, so
-     * live data pauses a few seconds instead of 16-31 s; the tires wait for the next stop.
+     * live data pauses ~3-12 s (the first item of a read is the slow one) instead of 16-31 s; tires wait for the next stop.
      */
     private suspend fun readServiceChecks(d: InnovaDriver, tires: Boolean = true) {
         serviceRequested = false
